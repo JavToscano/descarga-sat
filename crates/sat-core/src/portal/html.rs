@@ -7,6 +7,35 @@ pub const MSG_LIMITE_500: &str = "La consulta realizada solo muestra los primero
 pub const MSG_SIN_SESION: &str = "Seleccione la opci";
 pub const MSG_CUOTA_XML: &str = "Ya no puedes descargar más documentos";
 
+/// Texto visible de una página: sin `<script>`/`<style>` ni etiquetas, con espacios colapsados.
+/// Importa porque el portal lleva el aviso de cuota dentro de un `<script>` en TODAS sus páginas.
+pub fn texto_visible(h: &str) -> String {
+    let mut out = String::with_capacity(h.len() / 4);
+    let low = h.to_ascii_lowercase();
+    let mut i = 0;
+    while i < h.len() {
+        let resto = &low[i..];
+        if resto.starts_with("<script") || resto.starts_with("<style") {
+            let cierre = if resto.starts_with("<script") { "</script>" } else { "</style>" };
+            i += resto.find(cierre).map(|p| p + cierre.len()).unwrap_or(resto.len());
+        } else if resto.starts_with('<') {
+            i += resto.find('>').map(|p| p + 1).unwrap_or(resto.len());
+            out.push(' ');
+        } else {
+            let Some(c) = h[i..].chars().next() else { break };
+            out.push(c);
+            i += c.len_utf8();
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// ¿El SAT dice de verdad que se agotó la cuota? Solo cuenta el aviso en el cuerpo visible o el campo
+/// oculto marcado por el servidor; el texto dentro del `<script>` está en cualquier página y no prueba nada.
+pub fn cuota_agotada(h: &str) -> bool {
+    texto_visible(h).contains(MSG_CUOTA_XML) || h.contains("value=\"CuotaCompleta\"")
+}
+
 fn sel(s: &str) -> Selector {
     // Los selectores son literales del código; un error aquí es un bug de programación.
     #[allow(clippy::expect_used)]
@@ -234,6 +263,15 @@ fn url_en_js(s: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn el_aviso_de_cuota_en_el_script_no_cuenta() {
+        let pagina = "<html><body><p>Error</p><script>if (x == 'CuotaCompleta') { a.innerHTML = 'Ya no puedes descargar más documentos, espera hasta mañana.'; }</script></body></html>";
+        assert!(!super::cuota_agotada(pagina));
+        assert!(super::cuota_agotada("<html><div class='alert'>Ya no puedes descargar más documentos</div></html>"));
+        assert!(super::cuota_agotada("<input id=\"hfDescarga\" value=\"CuotaCompleta\" />"));
+        assert_eq!(super::texto_visible("<p>Hola <b>mundo</b></p><script>x()</script>"), "Hola mundo");
+    }
+
     use super::*;
 
     #[test]

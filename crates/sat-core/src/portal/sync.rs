@@ -205,6 +205,8 @@ pub struct ResumenXml {
     pub fallidos: Vec<String>,
     /// El SAT dijo «Ya no puedes descargar más documentos»: se reanuda otro día (lo ya bajado no se repite).
     pub cuota_agotada: bool,
+    /// El SAT dejó de entregar XML sin decir que es la cuota (sesión caída, bloqueo…): lo último que respondió.
+    pub bloqueo: Option<String>,
 }
 
 /// Baja el XML de cada comprobante del periodo. Es reanudable: lo que ya está en `out/xml` se salta.
@@ -251,9 +253,28 @@ pub async fn descargar_xml(
                     let hechos = std::sync::atomic::AtomicUsize::new(0);
                     let parar = std::sync::atomic::AtomicBool::new(false);
                     let mut resultados: Vec<Bajada> = Vec::with_capacity(total);
+                    let (mut seguidos, mut ultimo) = (0usize, String::new());
+                    let mut bloqueo = None;
                     for grupo in filas.chunks(op.paralelo.max(1)) {
                         let futs: Vec<_> = grupo.iter().map(|f| bajar_uno(c, t, f, &dir, op, &hechos, &parar, total, progreso)).collect();
-                        resultados.extend(futures_util::future::join_all(futs).await);
+                        let rs = futures_util::future::join_all(futs).await;
+                        // Varios fallos seguidos = el SAT ya no entrega XML (sesión caída, bloqueo…): no seguir insistiendo.
+                        if rs.iter().all(|r| matches!(r, Bajada::Fallo(..))) {
+                            seguidos += rs.len();
+                            if let Some(Bajada::Fallo(_, m, _)) = rs.last() {
+                                ultimo = m.clone();
+                            }
+                        } else {
+                            seguidos = 0;
+                        }
+                        resultados.extend(rs);
+                        if seguidos >= 8 {
+                            bloqueo = Some(ultimo.clone());
+                            break;
+                        }
+                        if parar.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
                     }
                     if !parar.load(std::sync::atomic::Ordering::Relaxed) && !op.cancelado() {
                         progreso(format!("  {total} de {total} XML…"));
@@ -270,7 +291,7 @@ pub async fn descargar_xml(
                                 res.xmls.push((t, u, ruta));
                                 pdf
                             }
-                            Bajada::Fallo(u, pdf) => {
+                            Bajada::Fallo(u, _, pdf) => {
                                 res.fallidos.push(u);
                                 pdf
                             }
@@ -292,6 +313,11 @@ pub async fn descargar_xml(
                     }
                     if let Some(e) = grave {
                         return Err(e);
+                    }
+                    if let Some(m) = bloqueo {
+                        progreso(format!("El SAT dejó de entregar XML: {m}"));
+                        res.bloqueo = Some(m);
+                        return Ok(res);
                     }
                     if res.cuota_agotada {
                         progreso("El SAT indicó que ya no puedes descargar más XML por hoy; lo descargado se conserva.".into());
@@ -363,7 +389,7 @@ async fn bajar_uno<'a>(
             }
             Err(PortalError::Inesperada(m)) => {
                 tracing::warn!("portal: XML {} falló: {m}", f.uuid);
-                Bajada::Fallo(f.uuid.clone(), pdf)
+                Bajada::Fallo(f.uuid.clone(), m, pdf)
             }
             Err(e) => Bajada::Grave(e),
         }
@@ -380,7 +406,7 @@ async fn bajar_uno<'a>(
 enum Bajada {
     Existe(String, PathBuf, Option<bool>),
     Nueva(String, PathBuf, Option<bool>),
-    Fallo(String, Option<bool>),
+    Fallo(String, String, Option<bool>),
     Cuota,
     Grave(PortalError),
     Omitida,

@@ -357,14 +357,15 @@ impl PortalClient {
         // El SAT antepone una marca BOM (EF BB BF) al XML.
         let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).map(<[u8]>::to_vec).unwrap_or(b);
         let txt = String::from_utf8_lossy(&b);
-        if txt.contains(html::MSG_CUOTA_XML) {
+        if html::cuota_agotada(&txt) {
             return Err(PortalError::CuotaAgotada);
         }
         let t = txt.trim_start();
         if st == 200 && (t.starts_with("<?xml") || t.starts_with("<cfdi:") || t.starts_with("<Comprobante")) {
             return Ok(b);
         }
-        Err(PortalError::Inesperada(format!("el SAT no devolvió un XML (HTTP {st})")))
+        let visto: String = html::texto_visible(&txt).chars().take(160).collect();
+        Err(PortalError::Inesperada(format!("el SAT no devolvió un XML (HTTP {st}): {visto}")))
     }
 
     /// PDF (representación impresa) de un comprobante: el portal lo genera con un PageMethod
@@ -375,7 +376,7 @@ impl PortalClient {
         let rb = self.http.post(url).header("Content-Type", "application/json; charset=utf-8").header("X-Requested-With", "XMLHttpRequest").body(cuerpo.clone());
         let (st, b) = self.enviar(rb, "POST", &cuerpo).await?;
         let txt = String::from_utf8_lossy(&b).into_owned();
-        if txt.contains(html::MSG_CUOTA_XML) {
+        if html::cuota_agotada(&txt) {
             return Err(PortalError::CuotaAgotada);
         }
         let v: serde_json::Value = serde_json::from_str(&txt).map_err(|_| PortalError::Inesperada(format!("PDF: respuesta inesperada (HTTP {st})")))?;
@@ -405,7 +406,7 @@ impl PortalClient {
                     if st == 200 && b.starts_with(b"PK") {
                         return Ok(Some(b));
                     }
-                    if String::from_utf8_lossy(&b).contains(html::MSG_CUOTA_XML) {
+                    if html::cuota_agotada(&String::from_utf8_lossy(&b)) {
                         return Err(PortalError::CuotaAgotada);
                     }
                     return Err(PortalError::Inesperada(format!("la descarga {guid} no devolvió un zip (HTTP {st})")));
@@ -428,7 +429,7 @@ impl PortalClient {
                         if let Some(dest) = html::redireccion_js(&txt) {
                             let dest = if dest.starts_with("http") { dest } else { format!("{}/{}", self.urls.portal, dest.trim_start_matches('/')) };
                             b = self.get_bytes(&dest).await?.1;
-                        } else if txt.contains(html::MSG_CUOTA_XML) {
+                        } else if html::cuota_agotada(&txt) {
                             return Err(PortalError::CuotaAgotada);
                         }
                     }
