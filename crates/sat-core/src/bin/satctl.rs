@@ -32,7 +32,7 @@ enum Cmd {
         #[arg(long)]
         buscar: Option<String>,
     },
-    /// Reportes: solicitudes | no-importados | resumen (CSV con --csv <archivo>).
+    /// Reportes: resumen | listas (CSV con --csv <archivo>).
     Report {
         tipo: String,
         #[arg(long)]
@@ -198,17 +198,6 @@ async fn main() -> Result<()> {
             use sat_core::reportes as r;
             let pool = pool(&dirs).await?;
             let t = match tipo.as_str() {
-                "solicitudes" => {
-                    r::solicitudes(
-                        &pool,
-                        &r::FiltroSolicitudes {
-                            contribuyente_id: contribuyente,
-                            ..Default::default()
-                        },
-                    )
-                    .await?
-                }
-                "no-importados" => r::no_importados(&pool, contribuyente).await?,
                 "resumen" => r::resumen(&pool).await?,
                 "listas" => sat_core::listas::emisores_en_listas(&pool, contribuyente).await?,
                 o => anyhow::bail!("reporte desconocido: {o}"),

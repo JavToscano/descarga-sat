@@ -6,12 +6,10 @@
   import { FileDown, RefreshCw } from 'lucide-svelte'
 
   const TIPOS: [ReporteTipo, string][] = [
-    ['solicitudes', 'Solicitudes y paquetes'],
-    ['no-importados', 'Paquetes sin importar'],
     ['resumen', 'Resumen por contribuyente'],
     ['listas', 'Emisores en listas del SAT'],
   ]
-  let tipo = $state<ReporteTipo>('solicitudes')
+  let tipo = $state<ReporteTipo>('resumen')
   let t = $state<Tabla | null>(null)
   let estado = $state<Tabla | null>(null)
   let actualizando = $state(false)

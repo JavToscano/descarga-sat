@@ -75,17 +75,6 @@ pub async fn paquetes_list(st: State<'_, Shared>, solicitud_id: i64) -> R<Tabla>
 async fn tabla_de(st: &Shared, tipo: &str, contribuyente_id: Option<i64>) -> R<Tabla> {
     let pool = st.pool().await?;
     match tipo {
-        "solicitudes" => {
-            reportes::solicitudes(
-                &pool,
-                &FiltroSolicitudes {
-                    contribuyente_id,
-                    ..Default::default()
-                },
-            )
-            .await
-        }
-        "no-importados" => reportes::no_importados(&pool, contribuyente_id).await,
         "resumen" => reportes::resumen(&pool).await,
         "listas" => sat_core::listas::emisores_en_listas(&pool, contribuyente_id).await,
         o => return Err(format!("Reporte desconocido: {o}")),

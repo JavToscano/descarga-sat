@@ -93,22 +93,6 @@ pub async fn paquetes(pool: &MySqlPool, solicitud_id: i64) -> Result<Tabla, Engi
     tabla(q, pool).await
 }
 
-/// Paquetes descargados que aún no se importan (o que quedaron con error).
-pub async fn no_importados(
-    pool: &MySqlPool,
-    contribuyente_id: Option<i64>,
-) -> Result<Tabla, EngineError> {
-    let q = sqlx::query(
-        "SELECT CAST(p.id AS CHAR) AS paquete_id, s.rfc_solicitante AS rfc, s.id_sat, p.s_paquete AS paquete, \
-         p.s_ruta_descarga AS ruta, p.s_mensaje AS mensaje \
-         FROM paquetes p JOIN solicitudes s ON s.id = p.solicitud_id \
-         WHERE p.b_descarga = 1 AND p.b_importado = 0 AND (? IS NULL OR s.contribuyente_id = ?) ORDER BY p.id",
-    )
-    .bind(contribuyente_id)
-    .bind(contribuyente_id);
-    tabla(q, pool).await
-}
-
 /// Resumen por contribuyente: solicitudes, paquetes y comprobantes.
 pub async fn resumen(pool: &MySqlPool) -> Result<Tabla, EngineError> {
     let q = sqlx::query(

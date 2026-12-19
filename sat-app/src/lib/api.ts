@@ -9,7 +9,7 @@ export type AppConfig = {
   mysql_dsn: string
   descargas_dir: string | null
 }
-export type ReporteTipo = 'solicitudes' | 'no-importados' | 'resumen' | 'listas'
+export type ReporteTipo = 'resumen' | 'listas'
 
 export type PortalParams = { contribuyente_id: number; ciec: string; tipo: 'emitidos' | 'recibidos' | 'ambos'; desde: string; hasta: string }
 export type PortalEvento =
