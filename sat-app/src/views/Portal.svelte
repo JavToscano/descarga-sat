@@ -151,7 +151,7 @@
           <div bind:this={caja} class="max-h-[55vh] overflow-auto rounded-md border text-sm" aria-label="Avance">
             {#each entradas as e}
               {#if e.t === 'fase'}
-                <div class={`bg-muted/60 sticky top-0 border-b px-3 py-1.5 text-xs font-medium ${e.aviso ? 'text-destructive' : ''}`}>{e.texto}</div>
+                <div class={`bg-muted sticky top-0 z-10 border-b px-3 py-1.5 text-xs font-medium ${e.aviso ? 'text-destructive' : ''}`}>{e.texto}</div>
               {:else}
                 <div class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 border-b px-3 py-1.5 last:border-b-0 sm:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1.2fr)]">
                   <span class={`text-xs font-medium ${e.tipo === 'Emitidos' ? 'text-sky-600' : 'text-emerald-600'}`}>{e.tipo}</span>

@@ -254,7 +254,7 @@ async fn ejecutar_pasos(
     say: &(dyn Fn(String) + Send + Sync),
 ) -> Result<(), String> {
     // 1) XML y PDF de cada comprobante: lo que se usa en contabilidad.
-    say("Descargando XML y PDF de cada comprobante…".into());
+    say("Descargando XML de cada comprobante…".into());
     // Los zips intermedios van a una carpeta temporal que se borra al terminar: en disco solo quedan XML y PDF.
     let tmp = std::env::temp_dir().join(format!("descarga-sat-{}", std::process::id()));
     tokio::fs::create_dir_all(&tmp)
