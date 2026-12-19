@@ -1,14 +1,15 @@
 # Instrucciones para agentes
 
-Descarga SAT: cliente de escritorio para la descarga masiva de CFDI del SAT. Dos canales:
-servicio SOAP con e.firma, y portal del SAT con RFC + CIEC (XML, PDF y metadatos).
+Descarga SAT: cliente de escritorio para la descarga masiva de CFDI del SAT desde el portal, con RFC + CIEC
+(XML, PDF y metadatos). No usa e.firma: el canal del servicio SOAP se eliminó y no debe volver a agregarse
+sin que lo pida el usuario.
 
 ## Reglas
 
 - **Sin atribución a IA.** Ningún commit, PR, código, comentario o documento debe mencionar a una IA
   ni a un asistente: nada de `Co-Authored-By`, «Generated with…» ni firmas similares.
   Los commits van solo a nombre de quien los hace.
-- **Credenciales.** La CIEC y la contraseña de la e.firma nunca se guardan en disco ni en logs; viven en memoria
+- **Credenciales.** La CIEC nunca se guardan en disco ni en logs; viven en memoria
   durante la sesión. No las pidas por chat, no las escribas en código, fixtures ni trazas.
 - **Captcha manual.** El captcha del portal lo resuelve la persona. No se automatiza ni se evade.
 - **Portal del SAT.** Una sola sesión a la vez, con pausas entre peticiones. No aumentes el paralelismo sin
@@ -23,8 +24,8 @@ servicio SOAP con e.firma, y portal del SAT con RFC + CIEC (XML, PDF y metadatos
 
 ## Estructura
 
-- `crates/sat-core`: librería (`sat_core`) y CLI `satctl`. Canal SOAP, canal portal (`portal/`), importación a MySQL, listas negras.
-- `crates/sat-mock`: simuladores (wiremock) del SAT y del portal, para pruebas sin red.
+- `crates/sat-core`: librería (`sat_core`) y CLI `satctl`. Canal portal (`portal/`), importación a MySQL, reportes, listas negras.
+- `crates/sat-mock`: simulador (wiremock) del portal del SAT, para pruebas sin red.
 - `sat-app/`: app Tauri 2 (`src-tauri/`, Rust) con interfaz Svelte 5 + TypeScript + Tailwind 4 + shadcn-svelte (`src/`).
 
 ## Comandos

@@ -5,31 +5,9 @@ import { listen } from '@tauri-apps/api/event'
 
 export type Contribuyente = { id: number; rfc: string; nombre: string; activo: boolean }
 export type Tabla = { headers: string[]; rows: string[][] }
-export type TickStats = {
-  verificadas: number
-  listas: number
-  resolicitadas: number
-  paquetes_descargados: number
-  cfdi_importados: number
-  errores: number
-}
-export type MotorStatus = { running: boolean; last_tick: string | null; stats: TickStats | null; last_error: string | null }
 export type AppConfig = {
   mysql_dsn: string
   descargas_dir: string | null
-  poll_interval_secs: number
-  asegurar_met_pet: boolean
-  max_concurrent_downloads: number
-  import_auto: boolean
-}
-export type NuevaSolicitud = {
-  contribuyente_id: number
-  tipo: 'emitidos' | 'recibidos' | 'retenciones'
-  desde: string
-  hasta: string
-  meta: boolean
-  rfc_receptores: string[]
-  complemento: string | null
 }
 export type ReporteTipo = 'solicitudes' | 'no-importados' | 'resumen' | 'bitacora' | 'listas'
 
@@ -44,10 +22,6 @@ export const enTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 const mockCfg: AppConfig = {
   mysql_dsn: 'mysql://root@127.0.0.1:3306/descarga_sat',
   descargas_dir: null,
-  poll_interval_secs: 300,
-  asegurar_met_pet: false,
-  max_concurrent_downloads: 3,
-  import_auto: true,
 }
 const mockContrib: Contribuyente[] = [
   { id: 1, rfc: 'AAA010101AAA', nombre: 'Abarrotes del Norte SA de CV', activo: true },
@@ -78,7 +52,6 @@ function mock(cmd: string, args: Record<string, unknown>): unknown {
   switch (cmd) {
     case 'contribuyentes_list': return mockContrib
     case 'contribuyente_save': return 3
-    case 'solicitud_crear': return [4]
     case 'solicitudes_list': return mockSolicitudes
     case 'paquetes_list':
       return { headers: ['paquete_id', 'paquete', 'estado', 'registros', 'importado', 'mensaje'], rows: [['5', 'PKG-1', 'Descargado', '120', 'Sí', ''], ['6', 'PKG-2', 'Descargado', '80', 'No', ''], ['7', 'PKG-3', 'Pendiente', '', 'No', '']] }
@@ -87,8 +60,6 @@ function mock(cmd: string, args: Record<string, unknown>): unknown {
       return mockSolicitudes
     case 'bitacora':
       return { headers: ['ts', 'nivel', 'entidad', 'entidad_id', 'mensaje'], rows: [['2024-04-02 10:03:11', 'INFO', 'paquete', '5', 'descargado PKG-1 (120 archivos)'], ['2024-04-02 10:02:40', 'WARN', 'paquete', '6', 'vencido (5007); la solicitud se re-solicitará']] }
-    case 'motor_status': return { running: false, last_tick: null, stats: null, last_error: null }
-    case 'motor_start': case 'motor_stop': case 'tick_now': return null
     case 'config_get': return mockCfg
     case 'config_set': case 'contribuyente_delete': return null
     case 'db_probar': return null
@@ -98,8 +69,6 @@ function mock(cmd: string, args: Record<string, unknown>): unknown {
     case 'portal_iniciar': simularPortal(); return null
     case 'portal_captcha': simularCaptcha(args.texto as string | null); return null
     case 'portal_cancelar': case 'portal_activo': return null
-    case 'csd_importar': return { rfc: 'AAA010101AAA', vencido: false }
-    case 'paquete_importar': return { total: 2, importados: 2, errores: 0 }
     case 'reporte_exportar': return 3
     default: throw new Error(`mock: comando desconocido ${cmd} ${JSON.stringify(args)}`)
   }
@@ -118,20 +87,12 @@ export const api = {
   contribuyentes: (buscar?: string) => call<Contribuyente[]>('contribuyentes_list', { buscar: buscar || null }),
   guardarContribuyente: (rfc: string, nombre: string) => call<number>('contribuyente_save', { rfc, nombre }),
   borrarContribuyente: (id: number) => call<void>('contribuyente_delete', { id }),
-  importarCsd: (contribuyenteId: number, cer: string, key: string, password: string) =>
-    call<{ rfc: string; vencido: boolean }>('csd_importar', { contribuyenteId, cer, key, password }),
-  crearSolicitud: (s: NuevaSolicitud) => call<number[]>('solicitud_crear', { solicitud: s }),
   solicitudes: (estado?: number | null, contribuyenteId?: number | null) =>
     call<Tabla>('solicitudes_list', { estado: estado ?? null, contribuyenteId: contribuyenteId ?? null }),
   paquetes: (solicitudId: number) => call<Tabla>('paquetes_list', { solicitudId }),
-  importarPaquete: (paqueteId: number) => call<{ total: number; importados: number; errores: number }>('paquete_importar', { paqueteId }),
   reporte: (tipo: ReporteTipo, contribuyenteId?: number | null) => call<Tabla>('reporte', { tipo, contribuyenteId: contribuyenteId ?? null }),
   exportarReporte: (tipo: ReporteTipo, path: string) => call<number>('reporte_exportar', { tipo, path }),
   bitacora: (entidad?: string, limite = 200) => call<Tabla>('bitacora', { entidad: entidad || null, limite }),
-  motorStatus: () => call<MotorStatus>('motor_status'),
-  motorStart: () => call<void>('motor_start'),
-  motorStop: () => call<void>('motor_stop'),
-  tickNow: () => call<void>('tick_now'),
   config: () => call<AppConfig>('config_get'),
   guardarConfig: (cfg: AppConfig) => call<void>('config_set', { cfg }),
   portalIniciar: (p: PortalParams) => call<void>('portal_iniciar', { p }),
@@ -141,19 +102,6 @@ export const api = {
   listasActualizar: () => call<string[]>('listas_actualizar'),
   listasEstado: () => call<Tabla>('listas_estado'),
   probarDsn: (dsn: string) => call<void>('db_probar', { dsn }),
-}
-
-/** Progreso del motor (`engine://progress`). Devuelve la función para cancelar. */
-export async function onProgreso(cb: (s: MotorStatus) => void): Promise<() => void> {
-  if (!enTauri) return () => {}
-  return listen<MotorStatus>('engine://progress', (e) => cb(e.payload))
-}
-
-export async function elegirArchivo(ext: string[], titulo: string): Promise<string | null> {
-  if (!enTauri) return `/ejemplo/archivo.${ext[0]}`
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const r = await open({ title: titulo, filters: [{ name: ext.join(', '), extensions: ext }] })
-  return typeof r === 'string' ? r : null
 }
 
 export async function elegirDestino(nombre: string): Promise<string | null> {

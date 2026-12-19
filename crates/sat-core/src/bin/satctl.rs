@@ -1,13 +1,9 @@
-//! CLI headless: operación sin UI y gate E2E contra el SAT real (F1.11).
+//! CLI headless: portal del SAT (RFC + CIEC), reportes y listas negras.
 use anyhow::{Context, Result};
 use chrono::NaiveDateTime;
 use clap::{Parser, Subcommand};
 use sat_core::config::{AppDirs, Config};
-use sat_core::crypto::pfx::build_csd;
-use sat_core::sat::solicita::{SolicitudParams, TipoSolicitud};
-use sat_core::sat::{Endpoints, Familia, SatClient};
 use std::path::PathBuf;
-use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "satctl", about = "Descarga masiva SAT (headless)")]
@@ -25,33 +21,10 @@ struct Cli {
 enum Cmd {
     /// Aplica las migraciones al MySQL de config.toml.
     DbMigrate,
-    /// Valida un CSD (CER+KEY+password) y muestra RFC/huella/vencimiento.
-    CsdInfo {
-        #[arg(long)] cer: PathBuf,
-        #[arg(long)] key: PathBuf,
-        #[arg(long, env = "SAT_KEY_PASSWORD")] password: String,
-    },
     /// Alta de contribuyente.
     ContribuyenteAdd { rfc: String, #[arg(default_value = "")] nombre: String },
     /// Lista contribuyentes.
     ContribuyenteList { #[arg(long)] buscar: Option<String> },
-    /// Importa el CSD de un contribuyente (password en el keyring del SO).
-    CsdImport {
-        #[arg(long)] contribuyente: i64,
-        #[arg(long)] cer: PathBuf,
-        #[arg(long)] key: PathBuf,
-        #[arg(long, env = "SAT_KEY_PASSWORD")] password: String,
-    },
-    /// Crea una solicitud (rango CFDI ≤ 92 días). --meta segmenta y pide metadatos.
-    Solicitar {
-        #[arg(long)] contribuyente: i64,
-        #[arg(long, default_value = "emitidos")] tipo: String,
-        #[arg(long)] desde: String,
-        #[arg(long)] hasta: String,
-        #[arg(long)] meta: bool,
-    },
-    /// Importa a mano un paquete ya descargado.
-    Importar { #[arg(long)] paquete: i64 },
     /// Reportes: solicitudes | no-importados | resumen | bitacora (CSV con --csv <archivo>).
     Report {
         tipo: String,
@@ -60,8 +33,6 @@ enum Cmd {
     },
     /// Prueba un DSN MySQL.
     DbProbar { dsn: String },
-    /// Motor: sondea y descarga en bucle (Ctrl+C para detener); --once = un solo ciclo.
-    Motor { #[arg(long)] once: bool },
     /// Descarga/actualiza los listados públicos del SAT (69-B, 69-B Bis, no localizados).
     ListasActualizar {
         /// 69b | 69bis | noloc | todas
@@ -79,7 +50,7 @@ enum Cmd {
         #[arg(long)] desde: String,
         #[arg(long)] hasta: String,
         #[arg(long, default_value = "./descargas-portal")] out: PathBuf,
-        /// Importar a MySQL para este contribuyente (id). Sin esto solo deja los zips.
+        /// Importar a MySQL para este contribuyente (id).
         #[arg(long)] contribuyente: Option<i64>,
         /// Host único alterno (mock): http://127.0.0.1:PORT
         #[arg(long)] base_url: Option<String>,
@@ -89,23 +60,6 @@ enum Cmd {
         #[arg(long)] pdf: bool,
         /// No descargar los metadatos (solo XML)
         #[arg(long)] sin_meta: bool,
-    },
-    /// Ciclo completo auth→solicita→verifica→descarga (runbook F1.11).
-    E2e {
-        #[arg(long)] cer: PathBuf,
-        #[arg(long)] key: PathBuf,
-        #[arg(long, env = "SAT_KEY_PASSWORD")] password: String,
-        /// emitidos | recibidos | retenciones
-        #[arg(long, default_value = "emitidos")] tipo: String,
-        /// yyyy-mm-ddTHH:MM:SS
-        #[arg(long)] desde: String,
-        #[arg(long)] hasta: String,
-        #[arg(long, default_value = "./descargas")] out: PathBuf,
-        /// Segundos entre sondeos de Verifica.
-        #[arg(long, default_value_t = 30)] poll_secs: u64,
-        #[arg(long, default_value_t = 60)] max_polls: u32,
-        /// Usar un host base distinto (p. ej. sat-mock): http://127.0.0.1:PORT
-        #[arg(long)] base_url: Option<String>,
     },
 }
 
@@ -138,28 +92,12 @@ async fn pool(dirs: &AppDirs) -> Result<sqlx::MySqlPool> {
     Ok(sat_core::db::connect(&cfg.mysql_dsn, 5).await?)
 }
 
-async fn engine(dirs: &AppDirs) -> Result<sat_core::engine::Engine> {
-    let cfg = Config::load(&dirs.config_file())?;
-    let pool = sat_core::db::connect(&cfg.mysql_dsn, 8).await?;
-    let provider = std::sync::Arc::new(sat_core::engine::CredentialProvider::new(pool.clone(), dirs.clone(), Endpoints::Sat));
-    Ok(sat_core::engine::Engine::new(pool, provider, cfg, dirs.clone()))
-}
-
 fn listas_len(l: &str) -> usize {
     if l == "todas" { 3 } else { 1 }
 }
 
 fn parse_dt(s: &str) -> Result<NaiveDateTime> {
     NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").with_context(|| format!("fecha inválida: {s}"))
-}
-
-fn parse_tipo(s: &str) -> Result<TipoSolicitud> {
-    Ok(match s {
-        "emitidos" => TipoSolicitud::Emitidos,
-        "recibidos" => TipoSolicitud::Recibidos,
-        "retenciones" => TipoSolicitud::Retenciones,
-        o => anyhow::bail!("tipo desconocido: {o}"),
-    })
 }
 
 #[tokio::main]
@@ -187,28 +125,6 @@ async fn main() -> Result<()> {
                 println!("{}\t{}\t{}", c.id, c.rfc, c.nombre);
             }
         }
-        Cmd::CsdImport { contribuyente, cer, key, password } => {
-            let pool = pool(&dirs).await?;
-            let r = sat_core::repo::csd_importar(&pool, &dirs, contribuyente, &cer, &key, &password).await?;
-            println!("CSD de {} importado{}", r.rfc, if r.vencido { " (⚠ VENCIDO)" } else { "" });
-        }
-        Cmd::Solicitar { contribuyente, tipo, desde, hasta, meta } => {
-            let eng = engine(&dirs).await?;
-            let tipo = parse_tipo(&tipo)?;
-            let (a, b) = (parse_dt(&desde)?, parse_dt(&hasta)?);
-            if meta {
-                println!("solicitudes: {:?}", eng.solicitar_meta(contribuyente, tipo, a, b).await?);
-            } else {
-                println!("solicitud {}", eng.solicitar(contribuyente, &SolicitudParams::new(tipo, a, b)).await?);
-            }
-        }
-        Cmd::Importar { paquete } => {
-            let rep = engine(&dirs).await?.importar_paquete(paquete).await?;
-            println!("{} archivos, {} importados, {} con error", rep.total, rep.importados, rep.errores.len());
-            for (f, m) in rep.errores.iter().take(20) {
-                println!("  {f}: {m}");
-            }
-        }
         Cmd::DbProbar { dsn } => {
             sat_core::db::probar_dsn(&dsn).await?;
             println!("conexión OK");
@@ -231,25 +147,6 @@ async fn main() -> Result<()> {
                 }
                 None => print!("{}", t.to_csv().trim_start_matches('\u{feff}')),
             }
-        }
-        Cmd::Motor { once } => {
-            let eng = std::sync::Arc::new(engine(&dirs).await?);
-            if once {
-                println!("{:?}", eng.tick().await?);
-            } else {
-                let (tx, rx) = tokio::sync::watch::channel(false);
-                let h = tokio::spawn(eng.clone().run(rx));
-                tokio::signal::ctrl_c().await?;
-                tx.send(true).ok();
-                h.await.ok();
-            }
-        }
-        Cmd::CsdInfo { cer, key, password } => {
-            let csd = build_csd(&std::fs::read(cer)?, &std::fs::read(key)?, &password)?;
-            let i = &csd.info;
-            println!("RFC:       {}\nSHA-1:     {}\nSerial:    {}\nEmisor:    {}\nVigencia:  {} → {}{}", i.rfc,
-                hex::encode(&i.sha1), i.serial, i.issuer, i.not_before, i.not_after,
-                if i.vencido { "  ⚠ VENCIDO" } else { "" });
         }
         Cmd::ListasActualizar { lista, archivo } => {
             use sat_core::listas::{actualizar, descargar_y_actualizar, Lista};
@@ -312,34 +209,6 @@ async fn main() -> Result<()> {
                     println!("{nx} CFDI importados desde XML");
                 }
             }
-        }
-        Cmd::E2e { cer, key, password, tipo, desde, hasta, out, poll_secs, max_polls, base_url } => {
-            let csd = build_csd(&std::fs::read(cer)?, &std::fs::read(key)?, &password)?;
-            let endpoints = base_url.map(Endpoints::Base).unwrap_or(Endpoints::Sat);
-            let client = SatClient::new(&csd.pfx, &password, &csd.info, endpoints)?;
-            let tipo = parse_tipo(&tipo)?;
-            let p = SolicitudParams::new(tipo, parse_dt(&desde)?, parse_dt(&hasta)?);
-            let familia: Familia = tipo.familia();
-            let sol = client.solicita(&p).await?;
-            println!("solicitud {} ({})", sol.id_solicitud, sol.mensaje);
-            for n in 1..=max_polls {
-                let v = client.verifica(familia, &sol.id_solicitud).await?;
-                println!("[{n}] estado={} código={} cfdis={} paquetes={}", v.estado_solicitud,
-                    v.codigo_estado_solicitud, v.numero_cfdis, v.ids_paquetes.len());
-                if v.terminada() {
-                    for id in &v.ids_paquetes {
-                        let dest = out.join(&sol.id_solicitud).join(format!("{id}.zip"));
-                        let n = client.descargar_a_archivo(familia, id, &dest).await?;
-                        println!("descargado {} ({n} bytes)", dest.display());
-                    }
-                    return Ok(());
-                }
-                if matches!(v.estado_solicitud, 4..=6) {
-                    anyhow::bail!("solicitud terminó sin paquetes: estado {} ({})", v.estado_solicitud, v.mensaje);
-                }
-                tokio::time::sleep(Duration::from_secs(poll_secs)).await;
-            }
-            anyhow::bail!("sin resultado tras {max_polls} sondeos");
         }
     }
     Ok(())

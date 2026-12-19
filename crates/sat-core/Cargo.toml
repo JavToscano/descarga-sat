@@ -19,15 +19,10 @@ csv = "1"
 sha2 = "0.10"
 quick-xml = "0.37"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql", "migrate", "macros", "chrono"] }
-openssl = { version = "0.10", features = ["vendored"] }
-hmac = "0.12"
-sha1 = "0.10"
 base64 = "0.22"
 urlencoding = "2"
 hex = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }
-keyring = { version = "3", features = ["apple-native", "windows-native"] }
-aes-gcm = "0.10"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

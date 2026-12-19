@@ -85,7 +85,7 @@ pub async fn portal_iniciar(app: AppHandle, st: State<'_, Shared>, job: State<'_
         return Err("Ya hay una descarga por portal en curso.".into());
     }
     job.cancelar.store(false, Ordering::SeqCst);
-    let (pool, _) = match st.engine().await {
+    let pool = match st.pool().await {
         Ok(x) => x,
         Err(e) => {
             job.activo.store(false, Ordering::SeqCst);

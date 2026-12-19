@@ -9,11 +9,6 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     pub mysql_dsn: String,
     pub descargas_dir: Option<PathBuf>,
-    pub poll_interval_secs: u64,
-    pub asegurar_met_pet: bool,
-    pub max_concurrent_downloads: usize,
-    /// Importar automáticamente cada paquete tras descargarlo (F3.2).
-    pub import_auto: bool,
 }
 
 impl Default for Config {
@@ -21,10 +16,6 @@ impl Default for Config {
         Self {
             mysql_dsn: "mysql://root@127.0.0.1:3306/descarga_sat".into(),
             descargas_dir: None,
-            poll_interval_secs: 300,
-            asegurar_met_pet: false,
-            max_concurrent_downloads: 3,
-            import_auto: true,
         }
     }
 }
@@ -78,16 +69,6 @@ impl AppDirs {
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }
-    pub fn pfx(&self, contribuyente: &str, asunto: &str) -> PathBuf {
-        self.root.join("pfx").join(contribuyente).join(format!("{asunto}.pfx"))
-    }
-    pub fn descargas(&self, cfg: &Config, contribuyente: &str, id_solicitud: &str) -> PathBuf {
-        cfg.descargas_dir
-            .clone()
-            .unwrap_or_else(|| self.root.join("descargas"))
-            .join(contribuyente)
-            .join(id_solicitud)
-    }
 }
 
 #[cfg(test)]
@@ -96,15 +77,13 @@ mod tests {
 
     #[test]
     fn defaults_and_override() {
-        let c = Config::from_toml("poll_interval_secs = 60\nasegurar_met_pet = true").unwrap_or_default();
-        assert_eq!(c.poll_interval_secs, 60);
-        assert!(c.asegurar_met_pet);
-        assert_eq!(c.max_concurrent_downloads, 3);
+        let c = Config::from_toml("mysql_dsn = \"mysql://x@h/d\"\n# claves viejas se ignoran\npoll_interval_secs = 60").unwrap_or_default();
+        assert_eq!(c.mysql_dsn, "mysql://x@h/d");
     }
 
     #[test]
     fn missing_file_gives_defaults() {
         let c = Config::load(Path::new("/nonexistent/x.toml")).unwrap_or_default();
-        assert_eq!(c.poll_interval_secs, 300);
+        assert!(c.mysql_dsn.starts_with("mysql://"));
     }
 }

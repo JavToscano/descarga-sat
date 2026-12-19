@@ -2,22 +2,6 @@
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum CryptoError {
-    #[error("certificado inválido: {0}")]
-    Cert(String),
-    #[error("llave privada inválida o contraseña incorrecta: {0}")]
-    Key(String),
-    #[error("el par CER/KEY no corresponde (llave pública distinta)")]
-    PairMismatch,
-    #[error("no se pudo extraer el RFC del certificado")]
-    NoRfc,
-    #[error("PFX: {0}")]
-    Pfx(String),
-    #[error("secreto: {0}")]
-    Secret(String),
-}
-
-#[derive(Debug, Error)]
 pub enum DbError {
     #[error("base de datos: {0}")]
     Sqlx(#[from] sqlx::Error),
@@ -38,26 +22,6 @@ pub enum ImportError {
 }
 
 #[derive(Debug, Error)]
-pub enum SatError {
-    #[error("transporte HTTP: {0}")]
-    Http(#[from] reqwest::Error),
-    #[error("respuesta SOAP inválida: {0}")]
-    Protocol(String),
-    #[error("SAT rechazó la operación: código {code} — {mensaje}")]
-    Rechazo { code: String, mensaje: String },
-    #[error("paquete vencido (código {0}); hay que re-solicitar")]
-    PaqueteVencido(String),
-    #[error("paquete aún no disponible (código {0})")]
-    PaquetePendiente(String),
-    #[error("token expirado y el reintento también falló")]
-    TokenExpirado,
-    #[error(transparent)]
-    Crypto(#[from] CryptoError),
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
-}
-
-#[derive(Debug, Error)]
 pub enum ConfigError {
     #[error("config: {0}")]
     Invalid(String),
@@ -71,10 +35,6 @@ pub enum ConfigError {
 pub enum EngineError {
     #[error(transparent)]
     Db(#[from] DbError),
-    #[error(transparent)]
-    Sat(#[from] SatError),
-    #[error(transparent)]
-    Crypto(#[from] CryptoError),
     #[error(transparent)]
     Import(#[from] ImportError),
     #[error("io: {0}")]
