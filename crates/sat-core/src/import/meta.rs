@@ -55,10 +55,27 @@ pub fn parse_meta(text: &str) -> (Vec<MetaRow>, Vec<(usize, String)>) {
         errs.push((1, "encabezado sin columna Uuid".into()));
         return (rows, errs);
     }
+    let columnas = idx.len().max(1);
+    // Un nombre con salto de línea parte un registro en dos renglones: si el renglón anterior quedó corto de columnas
+    // y este no empieza con un UUID, es su continuación y se pega al anterior.
+    let es_uuid = |l: &str| {
+        let p = l.split('~').next().unwrap_or("").trim();
+        p.len() == 36 && p.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+    };
+    let mut registros: Vec<(usize, String)> = vec![];
     for (n, line) in lines {
         if line.trim().is_empty() {
             continue;
         }
+        match registros.last_mut() {
+            Some((_, prev)) if !es_uuid(line) && prev.split('~').count() < columnas => {
+                prev.push(' ');
+                prev.push_str(line.trim());
+            }
+            _ => registros.push((n, line.to_string())),
+        }
+    }
+    for (n, line) in registros.iter().map(|(n, l)| (*n, l.as_str())) {
         let f: Vec<&str> = line.split('~').collect();
         let get = |k: &str| {
             idx.get(k)
@@ -72,7 +89,7 @@ pub fn parse_meta(text: &str) -> (Vec<MetaRow>, Vec<(usize, String)>) {
         };
         let estatus = get("estatus");
         if !matches!(estatus, Some("0") | Some("1")) {
-            errs.push((n + 1, format!("Estatus inválido: {estatus:?}")));
+            errs.push((n + 1, format!("Estatus inválido: {estatus:?} ({} columnas de {columnas})", f.len())));
             continue;
         }
         let monto = get("monto").map(str::to_string);
@@ -223,6 +240,18 @@ malo~~~~~~~~x~I~1~\r\n\
         assert_eq!(rows[1].efecto.as_deref(), Some("E"));
         assert_eq!(errs.len(), 2, "{errs:?}");
         assert_eq!(errs[0].0, 5);
+    }
+
+    #[test]
+    fn un_nombre_con_salto_de_linea_no_parte_el_registro() {
+        let t = "Uuid~RfcEmisor~NombreEmisor~RfcReceptor~NombreReceptor~RfcPac~FechaEmision~FechaCertificacionSat~Monto~EfectoComprobante~Estatus~FechaCancelacion\n\
+5f1a8c9e-0000-4000-8000-000000000001~AAA010101AAA~EMISOR PARTIDO\nEN DOS~BBB010101BBB~RECEPTOR~SPR190613I52~2024-01-05 10:30:00~2024-01-05 10:31:02~1160.00~I~0~2024-01-09 08:00:00\n\
+5f1a8c9e-0000-4000-8000-000000000002~AAA010101AAA~EMISOR~BBB010101BBB~RECEPTOR~SPR190613I52~2024-02-05 10:30:00~2024-02-05 10:31:02~50.5~E~1~\n";
+        let (rows, errs) = parse_meta(t);
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(rows.len(), 2);
+        assert!(!rows[0].vigente);
+        assert_eq!(rows[0].uuid, "5F1A8C9E-0000-4000-8000-000000000001");
     }
 
     #[test]
