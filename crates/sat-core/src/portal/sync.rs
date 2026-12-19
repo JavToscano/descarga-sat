@@ -244,7 +244,9 @@ pub async fn descargar_xml(
                     None => res.sin_resolver.push(r),
                 },
                 ConsultaXml::Filas(filas) => {
-                    progreso(format!("{} {} → {}: {} comprobantes con XML", nombre(t), r.ini.format("%Y-%m-%d"), r.fin.format("%Y-%m-%d"), filas.len()));
+                    // Tramos de un día o más: solo fechas. Los más cortos (partidos por el tope de 500) llevan hora.
+                    let fmt = if r.segundos() >= 86_400 { "%Y-%m-%d" } else { "%Y-%m-%d %H:%M" };
+                    progreso(format!("{} {} → {}: {} comprobantes con XML", nombre(t), r.ini.format(fmt), r.fin.format(fmt), filas.len()));
                     let total = filas.len();
                     let hechos = std::sync::atomic::AtomicUsize::new(0);
                     let parar = std::sync::atomic::AtomicBool::new(false);
@@ -252,6 +254,9 @@ pub async fn descargar_xml(
                     for grupo in filas.chunks(op.paralelo.max(1)) {
                         let futs: Vec<_> = grupo.iter().map(|f| bajar_uno(c, t, f, &dir, op, &hechos, &parar, total, progreso)).collect();
                         resultados.extend(futures_util::future::join_all(futs).await);
+                    }
+                    if !parar.load(std::sync::atomic::Ordering::Relaxed) && !op.cancelado() {
+                        progreso(format!("  {total} de {total} XML…"));
                     }
                     let mut grave = None;
                     for r in resultados {
