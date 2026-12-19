@@ -1,0 +1,14 @@
+# MySQL de desarrollo para descarga-sat (puerto 3410 para no chocar con otros proyectos)
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: descarga-sat-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: dev
+      MYSQL_DATABASE: descarga_sat
+    ports: ["3410:3306"]
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pdev"]
+      interval: 3s
+      retries: 30

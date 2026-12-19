@@ -1,0 +1,13 @@
+target/
+.DS_Store
+sat-app/node_modules/
+sat-app/dist/
+sat-app/src-tauri/gen/
+
+# Material original (ingeniería inversa), no se versiona
+MTHYX06P.VZE/
+eComprobante.dll.config
+.claude/
+rea-ledger.md
+FLUJO-DESCARGA-MASIVA.md
+docs/
