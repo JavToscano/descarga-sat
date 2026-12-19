@@ -373,10 +373,15 @@ impl PortalClient {
                 let Some(dest) = html::redireccion_js(&actual) else {
                     break;
                 };
-                let dest = if dest.starts_with("http") {
-                    dest
-                } else {
-                    format!("{a}{dest}")
+                // Una dirección absoluta del servidor de acceso se reescribe sobre `urls.auth`: con el SAT real es la
+                // misma, y en las pruebas (mock) evita salir a internet.
+                let dest = match reqwest::Url::parse(&dest) {
+                    Ok(u) if u.host_str() == Some("cfdiau.sat.gob.mx") => {
+                        let q = u.query().map(|q| format!("?{q}")).unwrap_or_default();
+                        format!("{a}{}{q}", u.path())
+                    }
+                    Ok(_) => dest,
+                    Err(_) => format!("{a}{dest}"),
                 };
                 actual = self.get(&dest).await?;
                 if html::form_wsfed(&actual).is_some() {
