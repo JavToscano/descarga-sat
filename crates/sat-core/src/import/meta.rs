@@ -60,7 +60,14 @@ pub fn parse_meta(text: &str) -> (Vec<MetaRow>, Vec<(usize, String)>) {
     // y este no empieza con un UUID, es su continuación y se pega al anterior.
     let es_uuid = |l: &str| {
         let p = l.split('~').next().unwrap_or("").trim();
-        p.len() == 36 && p.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+        p.len() == 36
+            && p.bytes().enumerate().all(|(i, b)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    b == b'-'
+                } else {
+                    b.is_ascii_hexdigit()
+                }
+            })
     };
     let mut registros: Vec<(usize, String)> = vec![];
     for (n, line) in lines {
@@ -89,7 +96,13 @@ pub fn parse_meta(text: &str) -> (Vec<MetaRow>, Vec<(usize, String)>) {
         };
         let estatus = get("estatus");
         if !matches!(estatus, Some("0") | Some("1")) {
-            errs.push((n + 1, format!("Estatus inválido: {estatus:?} ({} columnas de {columnas})", f.len())));
+            errs.push((
+                n + 1,
+                format!(
+                    "Estatus inválido: {estatus:?} ({} columnas de {columnas})",
+                    f.len()
+                ),
+            ));
             continue;
         }
         let monto = get("monto").map(str::to_string);

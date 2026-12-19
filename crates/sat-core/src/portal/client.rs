@@ -237,7 +237,11 @@ impl PortalClient {
         let resp = match self.http.execute(r).await {
             Ok(x) => x,
             Err(e) => {
-                tracing::warn!("portal: fallo de red en {metodo} {}: {}", url.split('?').next().unwrap_or(&url), causa_red(&e));
+                tracing::warn!(
+                    "portal: fallo de red en {metodo} {}: {}",
+                    url.split('?').next().unwrap_or(&url),
+                    causa_red(&e)
+                );
                 return Err(e.into());
             }
         };
@@ -725,104 +729,157 @@ impl PortalClient {
 
     // ───────────────────── recuperar descargas ─────────────────────
 
-    /// Espera a que la descarga aparezca lista y baja el zip. `None` si agota el tiempo.
+    /// Baja el zip de una descarga ya lista (enlace directo o postback de ASP.NET).
+    async fn bajar_recuperacion(
+        &self,
+        pag: &str,
+        guid: &str,
+        rec: Recuperacion,
+    ) -> Result<Vec<u8>, PortalError> {
+        let url = format!("{}/ConsultaDescargaMasiva.aspx", self.urls.portal);
+        match rec {
+            Recuperacion::Lista(u) => {
+                let u = if u.starts_with("http") {
+                    u
+                } else {
+                    format!("{}/{}", self.urls.portal, u.trim_start_matches('/'))
+                };
+                let (st, b) = self.get_bytes(&u).await?;
+                if st == 200 && b.starts_with(b"PK") {
+                    return Ok(b);
+                }
+                if html::cuota_agotada(&String::from_utf8_lossy(&b)) {
+                    return self.fallo(
+                        "cuota_zip",
+                        &b,
+                        PortalError::CuotaAgotada(html::mensaje_cuota(&String::from_utf8_lossy(
+                            &b,
+                        ))),
+                    );
+                }
+                self.fallo(
+                    "zip_inesperado",
+                    &b,
+                    PortalError::Inesperada(format!(
+                        "la descarga {guid} no devolvió un zip (HTTP {st})"
+                    )),
+                )
+            }
+            Recuperacion::Postback { folio, token } => {
+                // Lo mismo que hace el navegador: llena los dos campos ocultos y «pulsa» el LinkButton.
+                let mut campos = html::campos_ocultos(pag);
+                campos.insert("ctl00$MainContent$hfFolioDescargaActual".into(), folio);
+                campos.insert("ctl00$MainContent$hfUrlDescargaActual".into(), token);
+                campos.insert(
+                    "__EVENTTARGET".into(),
+                    "ctl00$MainContent$setLinkButtonDescarga".into(),
+                );
+                campos.insert("__EVENTARGUMENT".into(), String::new());
+                campos.retain(|k, _| k.contains('$') || k.starts_with("__"));
+                let campos: Vec<(String, String)> = campos.into_iter().collect();
+                let cuerpo = campos
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
+                    .collect::<Vec<_>>()
+                    .join("&");
+                let rb = self
+                    .http
+                    .post(&url)
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .body(cuerpo.clone());
+                let (st, mut b) = self.enviar(rb, "POST", &cuerpo).await?;
+                if !b.starts_with(b"PK") {
+                    // Algunas respuestas devuelven una página que redirige al archivo.
+                    let txt = String::from_utf8_lossy(&b).into_owned();
+                    if let Some(dest) = html::redireccion_js(&txt) {
+                        let dest = if dest.starts_with("http") {
+                            dest
+                        } else {
+                            format!("{}/{}", self.urls.portal, dest.trim_start_matches('/'))
+                        };
+                        b = self.get_bytes(&dest).await?.1;
+                    } else if html::cuota_agotada(&txt) {
+                        return self.fallo(
+                            "cuota_zip",
+                            txt.as_bytes(),
+                            PortalError::CuotaAgotada(html::mensaje_cuota(&txt)),
+                        );
+                    }
+                }
+                if b.starts_with(b"PK") {
+                    return Ok(b);
+                }
+                self.fallo(
+                    "zip_inesperado",
+                    &b,
+                    PortalError::Inesperada(format!(
+                        "la descarga {guid} no devolvió un zip (HTTP {st})"
+                    )),
+                )
+            }
+            Recuperacion::Pendiente | Recuperacion::NoListada => Err(PortalError::Inesperada(
+                "la descarga aún no está lista".into(),
+            )),
+        }
+    }
+
+    /// Espera y baja una descarga del portal (`None` = no estuvo lista a tiempo).
     pub async fn recuperar(
         &self,
         guid: &str,
         espera: Duration,
         max_intentos: u32,
     ) -> Result<Option<Vec<u8>>, PortalError> {
+        let r = self
+            .recuperar_todas(&[guid.to_string()], espera, max_intentos, &|_, _| {})
+            .await?;
+        Ok(r.into_iter().next().and_then(|(_, b)| b))
+    }
+
+    /// Recupera VARIAS descargas con una sola lectura de la página por ronda (en vez de una por descarga):
+    /// en cada ronda baja las que ya están listas y espera por las demás. `avance(listas, total)`.
+    pub async fn recuperar_todas(
+        &self,
+        guids: &[String],
+        espera: Duration,
+        max_intentos: u32,
+        avance: &(dyn Fn(usize, usize) + Send + Sync),
+    ) -> Result<Vec<(String, Option<Vec<u8>>)>, PortalError> {
         let url = format!("{}/ConsultaDescargaMasiva.aspx", self.urls.portal);
-        for _ in 0..max_intentos {
-            let pag = self.get(&url).await?;
-            match html::buscar_descarga(&pag, guid) {
-                Recuperacion::Lista(u) => {
-                    let u = if u.starts_with("http") {
-                        u
-                    } else {
-                        format!("{}/{}", self.urls.portal, u.trim_start_matches('/'))
-                    };
-                    let (st, b) = self.get_bytes(&u).await?;
-                    if st == 200 && b.starts_with(b"PK") {
-                        return Ok(Some(b));
-                    }
-                    if html::cuota_agotada(&String::from_utf8_lossy(&b)) {
-                        return self.fallo(
-                            "cuota_zip",
-                            &b,
-                            PortalError::CuotaAgotada(html::mensaje_cuota(
-                                &String::from_utf8_lossy(&b),
-                            )),
-                        );
-                    }
-                    return self.fallo(
-                        "zip_inesperado",
-                        &b,
-                        PortalError::Inesperada(format!(
-                            "la descarga {guid} no devolvió un zip (HTTP {st})"
-                        )),
-                    );
+        let mut salida: Vec<(String, Option<Vec<u8>>)> =
+            guids.iter().map(|g| (g.clone(), None)).collect();
+        let total = guids.len();
+        for ronda in 1..=max_intentos {
+            let mut pag = self.get(&url).await?;
+            let (mut pendientes, mut listas) = (0usize, 0usize);
+            for i in 0..salida.len() {
+                if salida[i].1.is_some() {
+                    listas += 1;
+                    continue;
                 }
-                Recuperacion::Postback { folio, token } => {
-                    // Lo mismo que hace el navegador: llena los dos campos ocultos y «pulsa» el LinkButton.
-                    let mut campos = html::campos_ocultos(&pag);
-                    campos.insert("ctl00$MainContent$hfFolioDescargaActual".into(), folio);
-                    campos.insert("ctl00$MainContent$hfUrlDescargaActual".into(), token);
-                    campos.insert(
-                        "__EVENTTARGET".into(),
-                        "ctl00$MainContent$setLinkButtonDescarga".into(),
-                    );
-                    campos.insert("__EVENTARGUMENT".into(), String::new());
-                    campos.retain(|k, _| k.contains('$') || k.starts_with("__"));
-                    let campos: Vec<(String, String)> = campos.into_iter().collect();
-                    let cuerpo = campos
-                        .iter()
-                        .map(|(k, v)| {
-                            format!("{}={}", urlencoding::encode(k), urlencoding::encode(v))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("&");
-                    let rb = self
-                        .http
-                        .post(&url)
-                        .header("Content-Type", "application/x-www-form-urlencoded")
-                        .body(cuerpo.clone());
-                    let (st, mut b) = self.enviar(rb, "POST", &cuerpo).await?;
-                    if !b.starts_with(b"PK") {
-                        // Algunas respuestas devuelven una página que redirige al archivo.
-                        let txt = String::from_utf8_lossy(&b).into_owned();
-                        if let Some(dest) = html::redireccion_js(&txt) {
-                            let dest = if dest.starts_with("http") {
-                                dest
-                            } else {
-                                format!("{}/{}", self.urls.portal, dest.trim_start_matches('/'))
-                            };
-                            b = self.get_bytes(&dest).await?.1;
-                        } else if html::cuota_agotada(&txt) {
-                            return self.fallo(
-                                "cuota_zip",
-                                txt.as_bytes(),
-                                PortalError::CuotaAgotada(html::mensaje_cuota(&txt)),
-                            );
-                        }
-                    }
-                    if b.starts_with(b"PK") {
-                        return Ok(Some(b));
-                    }
-                    return self.fallo(
-                        "zip_inesperado",
-                        &b,
-                        PortalError::Inesperada(format!(
-                            "la descarga {guid} no devolvió un zip (HTTP {st})"
-                        )),
-                    );
+                let rec = html::buscar_descarga(&pag, &salida[i].0);
+                if matches!(rec, Recuperacion::Pendiente | Recuperacion::NoListada) {
+                    pendientes += 1;
+                    continue;
                 }
-                Recuperacion::Pendiente | Recuperacion::NoListada => {
-                    tokio::time::sleep(espera).await
+                let b = self
+                    .bajar_recuperacion(&pag, &salida[i].0.clone(), rec)
+                    .await?;
+                salida[i].1 = Some(b);
+                listas += 1;
+                avance(listas, total);
+                // El postback gasta el estado de la página: se vuelve a leer para la siguiente.
+                if i + 1 < salida.len() {
+                    pag = self.get(&url).await?;
                 }
             }
+            tracing::info!("portal: recuperación, ronda {ronda}: {listas} de {total} listas, {pendientes} pendientes");
+            if pendientes == 0 {
+                break;
+            }
+            tokio::time::sleep(espera).await;
         }
-        Ok(None)
+        Ok(salida)
     }
 }
 
@@ -910,7 +967,13 @@ pub type Campos = BTreeMap<String, String>;
 /// Cadena completa de causas de un error de red (el mensaje de `reqwest` solo dice «error sending request»).
 pub(crate) fn causa_red(e: &reqwest::Error) -> String {
     use std::error::Error;
-    let mut v = vec![if e.is_timeout() { "tiempo agotado".to_string() } else if e.is_connect() { "no se pudo conectar".to_string() } else { "no se pudo enviar la petición".to_string() }];
+    let mut v = vec![if e.is_timeout() {
+        "tiempo agotado".to_string()
+    } else if e.is_connect() {
+        "no se pudo conectar".to_string()
+    } else {
+        "no se pudo enviar la petición".to_string()
+    }];
     let mut src = e.source();
     while let Some(x) = src {
         v.push(x.to_string());

@@ -144,21 +144,41 @@ pub async fn descargar_meta(
             tokio::time::sleep(op.pausa).await;
         }
     }
-    for (t, g) in guids {
+    // Todas las descargas de metadatos se recuperan juntas: una lectura de la página por ronda, no una por descarga.
+    if !guids.is_empty() {
         if op.cancelado() {
-            res.descargas_pendientes.push(g);
-            continue;
+            res.descargas_pendientes
+                .extend(guids.iter().map(|(_, g)| g.clone()));
+            return Ok(res);
         }
-        match c
-            .recuperar(&g, op.espera_recuperar, op.intentos_recuperar)
-            .await?
-        {
-            Some(b) => {
-                let p = out.join(format!("portal_{}_{g}.zip", nombre(t)));
-                tokio::fs::write(&p, b).await?;
-                res.zips.push((t, g, p));
+        progreso(format!(
+            "Recuperando {} descargas de metadatos del SAT…",
+            guids.len()
+        ));
+        let ids: Vec<String> = guids.iter().map(|(_, g)| g.clone()).collect();
+        let recuperadas = c
+            .recuperar_todas(
+                &ids,
+                op.espera_recuperar,
+                op.intentos_recuperar,
+                &|n, total| {
+                    if n % 10 == 0 || n == total {
+                        progreso(format!(
+                            "  {n} de {total} descargas de metadatos recuperadas"
+                        ));
+                    }
+                },
+            )
+            .await?;
+        for ((t, g), (_, b)) in guids.into_iter().zip(recuperadas) {
+            match b {
+                Some(b) => {
+                    let p = out.join(format!("portal_{}_{g}.zip", nombre(t)));
+                    tokio::fs::write(&p, b).await?;
+                    res.zips.push((t, g, p));
+                }
+                None => res.descargas_pendientes.push(g),
             }
-            None => res.descargas_pendientes.push(g),
         }
     }
     Ok(res)
@@ -539,7 +559,10 @@ async fn bajar_uno<'a>(
                         Err(e) => {
                             // Un fallo al escribir no tira la corrida: ese comprobante queda como fallido y si se repite 8 veces seguidas se detiene.
                             tracing::warn!("portal: no se pudo guardar {}: {e}", f.uuid);
-                            Bajada::Fallo(f.uuid.clone(), format!("no se pudo guardar el archivo: {e}"))
+                            Bajada::Fallo(
+                                f.uuid.clone(),
+                                format!("no se pudo guardar el archivo: {e}"),
+                            )
                         }
                     };
                 }
@@ -554,7 +577,10 @@ async fn bajar_uno<'a>(
                 Err(PortalError::Http(e)) => {
                     let causa = super::client::causa_red(&e);
                     if intento >= 3 {
-                        tracing::warn!("portal: XML {} sin respuesta tras {intento} intentos: {causa}", f.uuid);
+                        tracing::warn!(
+                            "portal: XML {} sin respuesta tras {intento} intentos: {causa}",
+                            f.uuid
+                        );
                         break Bajada::Fallo(f.uuid.clone(), format!("error de red: {causa}"));
                     }
                     tracing::debug!("portal: XML {} reintento {intento}: {causa}", f.uuid);

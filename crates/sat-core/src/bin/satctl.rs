@@ -341,7 +341,12 @@ async fn main() -> Result<()> {
                 let x = descargar_xml(&c, &tipos, a, b, &out, &op, &|m| println!("  {m}")).await;
                 // Los PDF van después de todos los XML.
                 let p = match &x {
-                    Ok(x) if pdf => Some(sat_core::portal::sync::descargar_pdfs(&c, &x.pendientes_pdf, &op, &|m| println!("  {m}")).await),
+                    Ok(x) if pdf => Some(
+                        sat_core::portal::sync::descargar_pdfs(&c, &x.pendientes_pdf, &op, &|m| {
+                            println!("  {m}")
+                        })
+                        .await,
+                    ),
                     _ => None,
                 };
                 c.logout().await;
