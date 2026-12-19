@@ -178,6 +178,26 @@ async fn xml_por_comprobante_con_cuota_y_reanudacion() {
     assert!(r2.fallidos.is_empty());
 }
 
+#[tokio::test]
+async fn un_fallo_deja_diagnostico_sin_contrasena() {
+    let m = MockPortal::start(cfdis(3), 500).await;
+    m.state.lock().expect("lock").cuota_xml = Some(0);
+    let diag = tempfile::tempdir().expect("tmp");
+    let mut c = PortalClient::new(PortalUrls::unico(&m.url())).expect("cliente").con_diagnostico(diag.path().to_path_buf());
+    c.login("AAA010101AAA", CIEC_OK, &Captcha(CAPTCHA_OK, 0.into())).await.expect("login");
+    let out = tempfile::tempdir().expect("tmp");
+    let r = descargar_xml(&c, &[TipoPortal::Emitidos], dt(1, 0, 0, 0), dt(31, 23, 59, 59), out.path(), &opciones(), &|_| {}).await.expect("xml");
+    assert!(r.cuota_agotada);
+    let carpetas: Vec<_> = std::fs::read_dir(diag.path()).expect("dir").flatten().collect();
+    assert!(!carpetas.is_empty(), "debe volcar un diagnóstico");
+    let d = carpetas[0].path();
+    assert!(d.file_name().expect("n").to_string_lossy().contains("cuota_xml"));
+    let hist = std::fs::read_to_string(d.join("historial.txt")).expect("historial");
+    assert!(hist.contains("RecuperaCfdi") && hist.contains("Ecom_User_ID"), "{hist}");
+    assert!(!hist.contains(CIEC_OK), "el historial no debe contener la contraseña");
+    assert!(d.join("respuesta.bin").exists());
+}
+
 async fn pool_de_pruebas() -> Option<sqlx::MySqlPool> {
     let dsn = std::env::var("DATABASE_URL").ok()?;
     let admin = sat_core::db::connect(&dsn, 2).await.expect("admin");

@@ -92,7 +92,9 @@ pub async fn descargar_meta(
                 }
             }
             res.consultas += 1;
-            match c.consultar_meta(t, r).await? {
+            let cm = c.consultar_meta(t, r).await?;
+            tracing::info!("portal: metadatos {} {} → {}: {}", nombre(t), r.ini, r.fin, match &cm { ResultadoConsulta::Vacio => "sin datos", ResultadoConsulta::Tope500 => "tope de 500, se parte", ResultadoConsulta::Descarga(_) => "descarga lista" });
+            match cm {
                 ResultadoConsulta::Vacio => res.vacias += 1,
                 ResultadoConsulta::Descarga(g) => {
                     // Tramos de un día o más: solo fechas. Los más cortos (partidos por el tope de 500) llevan hora.
@@ -172,6 +174,10 @@ pub async fn importar_resultado(
         .await?
         .last_insert_id() as i64;
         let rep = importar_meta(pool, ruta, sid, Some(contribuyente_id)).await?;
+        tracing::info!("portal: metadatos {} importados ({} cancelados, {} con error)", rep.importados, rep.cancelados, rep.errores.len());
+        for (donde, m) in rep.errores.iter().take(50) {
+            tracing::warn!("portal: metadatos {donde}: {m}");
+        }
         sqlx::query(
             "INSERT INTO paquetes (solicitud_id, s_paquete, i_estatus_descarga, i_num_registros, b_importado, s_ruta_descarga, b_descarga) \
              VALUES (?, ?, 3, ?, 1, ?, 1)",
@@ -236,7 +242,9 @@ pub async fn descargar_xml(
                 }
             }
             res.consultas += 1;
-            match c.consultar_xml(t, r).await? {
+            let cx = c.consultar_xml(t, r).await?;
+            tracing::info!("portal: XML {} {} → {}: {}", nombre(t), r.ini, r.fin, match &cx { ConsultaXml::Vacio => "sin datos".to_string(), ConsultaXml::Tope500 => "tope de 500, se parte".to_string(), ConsultaXml::Filas(f) => format!("{} comprobantes", f.len()) });
+            match cx {
                 ConsultaXml::Vacio => res.vacias += 1,
                 ConsultaXml::Tope500 => match partir(r) {
                     Some(h) => {
@@ -315,11 +323,14 @@ pub async fn descargar_xml(
                         return Err(e);
                     }
                     if let Some(m) = bloqueo {
+                        tracing::error!("portal: el SAT dejó de entregar XML tras fallos seguidos: {m}");
                         progreso(format!("El SAT dejó de entregar XML: {m}"));
                         res.bloqueo = Some(m);
                         return Ok(res);
                     }
+                    tracing::info!("portal: tramo terminado: {} XML en disco, {} ya existían, {} fallidos, {} PDF ({} con error)", res.xmls.len(), res.ya_existian, res.fallidos.len(), res.pdfs, res.pdfs_fallidos);
                     if res.cuota_agotada {
+                        tracing::warn!("portal: el SAT agotó la cuota diaria de XML");
                         progreso("El SAT indicó que ya no puedes descargar más XML por hoy; lo descargado se conserva.".into());
                         return Ok(res);
                     }
@@ -466,6 +477,10 @@ pub async fn importar_xml(
         .await?
         .last_insert_id() as i64;
         let rep = crate::import::importar_zip(pool, &zip_path, Some(contribuyente_id), rfc).await?;
+        tracing::info!("portal: importados {} CFDI de {} XML ({})", rep.importados, rep.total, nombre(t));
+        for (archivo, m) in rep.errores.iter().take(50) {
+            tracing::warn!("portal: no se pudo importar {archivo}: {m}");
+        }
         sqlx::query(
             "INSERT INTO paquetes (solicitud_id, s_paquete, i_estatus_descarga, i_num_registros, b_importado, s_ruta_descarga, b_descarga) \
              VALUES (?, ?, 3, ?, 1, ?, 1)",

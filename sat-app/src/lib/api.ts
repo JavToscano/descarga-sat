@@ -70,6 +70,9 @@ function mock(cmd: string, args: Record<string, unknown>): unknown {
     case 'portal_captcha': simularCaptcha(args.texto as string | null); return null
     case 'portal_cancelar': case 'portal_activo': return null
     case 'reporte_exportar': return 3
+    case 'log_frontend': return null
+    case 'logs_dir': return '~/Library/Application Support/descarga-sat/logs'
+    case 'logs_abrir': return null
     default: throw new Error(`mock: comando desconocido ${cmd} ${JSON.stringify(args)}`)
   }
 }
@@ -101,6 +104,9 @@ export const api = {
   portalActivo: () => call<boolean>('portal_activo'),
   listasActualizar: () => call<string[]>('listas_actualizar'),
   listasEstado: () => call<Tabla>('listas_estado'),
+  logFrontend: (nivel: 'error' | 'warn' | 'info', mensaje: string) => call<void>('log_frontend', { nivel, mensaje }).catch(() => {}),
+  logsDir: () => call<string>('logs_dir'),
+  logsAbrir: () => call<void>('logs_abrir'),
   probarDsn: (dsn: string) => call<void>('db_probar', { dsn }),
 }
 

@@ -1,4 +1,4 @@
-//! Logging (F0.4): tracing + archivo rotativo (diario, máx. 5 archivos).
+//! Logging (F0.4): tracing + archivo rotativo (diario, 30 días).
 use std::path::Path;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -14,7 +14,7 @@ pub fn init(log_dir: Option<&Path>, verbose: bool) -> Option<WorkerGuard> {
             let appender = RollingFileAppender::builder()
                 .rotation(Rotation::DAILY)
                 .filename_prefix("descarga-sat.log")
-                .max_log_files(5)
+                .max_log_files(30)
                 .build(dir)
                 .ok()?;
             let (nb, guard) = tracing_appender::non_blocking(appender);

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
+use tracing::Instrument;
 use tokio::sync::oneshot;
 
 type R<T> = Result<T, String>;
@@ -108,36 +109,59 @@ pub async fn portal_iniciar(app: AppHandle, st: State<'_, Shared>, job: State<'_
         tokio::fs::rename(anterior.join("xml"), out.join("xml")).await.ok();
     }
     let job: Arc<PortalJob> = job.inner().clone();
-    tauri::async_runtime::spawn(async move {
-        let fin = ejecutar(&app, &job, &pool, &out, p, tipos).await;
-        job.activo.store(false, Ordering::SeqCst);
-        let ev = match fin {
-            Ok(m) => EvFin { ok: true, mensaje: m },
-            Err(m) => EvFin { ok: false, mensaje: m },
-        };
-        app.emit("portal://fin", ev).ok();
-    });
+    let diag = st.dirs.logs().join("diagnostico");
+    let id = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let span = tracing::info_span!("corrida", id = %id);
+    // Nunca se registra la contraseña (CIEC); solo con qué parámetros corrió.
+    tracing::info!(parent: &span, "corrida iniciada: rfc={rfc} tipo={} desde={} hasta={} carpeta={}", p.tipo, p.desde, p.hasta, out.display());
+    tauri::async_runtime::spawn(
+        async move {
+            let t0 = std::time::Instant::now();
+            let fin = ejecutar(&app, &job, &pool, &out, &diag, p, tipos).await;
+            job.activo.store(false, Ordering::SeqCst);
+            let ev = match fin {
+                Ok(m) => {
+                    tracing::info!("corrida terminada en {} s: {m}", t0.elapsed().as_secs());
+                    EvFin { ok: true, mensaje: m }
+                }
+                Err(m) => {
+                    tracing::error!("corrida fallida tras {} s: {m}", t0.elapsed().as_secs());
+                    EvFin { ok: false, mensaje: m }
+                }
+            };
+            app.emit("portal://fin", ev).ok();
+        }
+        .instrument(span),
+    );
     Ok(())
 }
 
-async fn ejecutar(app: &AppHandle, job: &Arc<PortalJob>, pool: &sqlx::MySqlPool, out: &std::path::Path, p: PortalParams, tipos: Vec<TipoPortal>) -> Result<String, String> {
+async fn ejecutar(app: &AppHandle, job: &Arc<PortalJob>, pool: &sqlx::MySqlPool, out: &std::path::Path, diag: &std::path::Path, p: PortalParams, tipos: Vec<TipoPortal>) -> Result<String, String> {
     let rfc = sat_core::repo::contribuyente_rfc(pool, p.contribuyente_id).await.map_err(|e| e.to_string())?;
     let say = |t: String| {
+        tracing::info!("{t}");
         app.emit("portal://progreso", EvProgreso { texto: t }).ok();
     };
-    let mut c = PortalClient::new(PortalUrls::sat()).map_err(|e| e.to_string())?;
+    let mut c = PortalClient::new(PortalUrls::sat()).map_err(|e| e.to_string())?.con_diagnostico(diag.to_path_buf());
     say("Iniciando sesión en el portal del SAT…".into());
     let cap = CaptchaUi { app: app.clone(), job: job.clone() };
-    c.login(&rfc, &p.ciec, &cap).await.map_err(|e| e.to_string())?;
+    c.login(&rfc, &p.ciec, &cap).await.map_err(|e| {
+        tracing::error!("login fallido: {e}");
+        e.to_string()
+    })?;
     say("Sesión iniciada. Consultando…".into());
     let op = Opciones { cancelar: Some(job.cancelar.clone()), con_pdf: true, ..Opciones::default() };
     let progreso = |t: String| {
+        tracing::info!("{t}");
         app.emit("portal://progreso", EvProgreso { texto: t }).ok();
     };
     let cancelado = || job.cancelar.load(Ordering::SeqCst);
     let mut partes: Vec<String> = vec![];
     let r = ejecutar_pasos(&c, &p, &tipos, out, &op, &progreso, pool, &rfc, &cancelado, &mut partes, &say).await;
     c.logout().await;
+    if let Err(e) = &r {
+        tracing::error!("corrida interrumpida por un error: {e}");
+    }
     r?;
     Ok(format!("{}{}", if cancelado() { "Cancelado. " } else { "" }, partes.join(" · ")))
 }

@@ -10,8 +10,11 @@
   let cfg = $state<AppConfig | null>(null)
   let probando = $state(false)
   let conexion = $state<'ok' | 'error' | null>(null)
+  let logs = $state('')
 
-  onMount(async () => { try { cfg = await api.config() } catch (e) { fallo(e) } })
+  onMount(async () => {
+    try { cfg = await api.config(); logs = await api.logsDir() } catch (e) { fallo(e) }
+  })
 
   async function probar() {
     if (!cfg) return
@@ -49,6 +52,17 @@
       <Card.Content class="space-y-4">
         <div class="space-y-1.5"><Label for="r">Carpeta de descargas <span class="text-muted-foreground font-normal">(vacío = carpeta de la app)</span></Label>
           <Input id="r" bind:value={cfg.descargas_dir} placeholder="/Users/…/descargas" /></div>
+      </Card.Content>
+    </Card.Root>
+    <Card.Root>
+      <Card.Header><Card.Title class="text-base">Registros y diagnóstico</Card.Title></Card.Header>
+      <Card.Content class="space-y-3">
+        <p class="text-muted-foreground text-sm">
+          La app guarda un registro diario (30 días) de cada descarga, de los errores y de lo que respondió el SAT cuando algo falló.
+          Si algo sale mal, comparte esta carpeta (no incluye la contraseña CIEC).
+        </p>
+        <p class="bg-muted/50 rounded-md px-3 py-2 font-mono text-xs break-all">{logs}</p>
+        <Button type="button" variant="outline" size="sm" onclick={() => api.logsAbrir().catch(fallo)}>Abrir carpeta de registros</Button>
       </Card.Content>
     </Card.Root>
     <Button type="submit">Guardar</Button>

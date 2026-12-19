@@ -119,3 +119,28 @@ pub async fn listas_estado(st: State<'_, Shared>) -> R<Tabla> {
     let pool = st.pool().await?;
     sat_core::listas::estado(&pool).await.map_err(s)
 }
+
+/// Errores de la interfaz (JS) al archivo de registro, para poder diagnosticarlos después.
+#[tauri::command]
+pub fn log_frontend(nivel: String, mensaje: String) {
+    match nivel.as_str() {
+        "error" => tracing::error!(target: "ui", "{mensaje}"),
+        "warn" => tracing::warn!(target: "ui", "{mensaje}"),
+        _ => tracing::info!(target: "ui", "{mensaje}"),
+    }
+}
+
+/// Carpeta de registros y diagnósticos (para mostrarla en Configuración).
+#[tauri::command]
+pub fn logs_dir(st: State<'_, Shared>) -> String {
+    st.dirs.logs().to_string_lossy().into_owned()
+}
+
+/// Abre la carpeta de registros en el explorador del sistema.
+#[tauri::command]
+pub fn logs_abrir(st: State<'_, Shared>) -> R<()> {
+    let d = st.dirs.logs();
+    std::fs::create_dir_all(&d).map_err(s)?;
+    let visor = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+    std::process::Command::new(visor).arg(&d).spawn().map(|_| ()).map_err(s)
+}

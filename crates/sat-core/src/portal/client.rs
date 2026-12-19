@@ -74,6 +74,11 @@ pub struct PortalClient {
     urls: PortalUrls,
     trace: Option<PathBuf>,
     n: std::sync::atomic::AtomicU32,
+    /// Carpeta donde se vuelcan los diagnósticos automáticos (respuesta que falló + últimas peticiones).
+    diag: Option<PathBuf>,
+    /// Últimas peticiones (método, URL, estado, tamaño, ms), sin cuerpos ni contraseñas.
+    hist: std::sync::Mutex<std::collections::VecDeque<String>>,
+    volcados: std::sync::atomic::AtomicU32,
     pub sesion_abierta: bool,
 }
 
@@ -92,7 +97,62 @@ impl PortalClient {
         if let Some(t) = &trace {
             let _ = std::fs::create_dir_all(t);
         }
-        Ok(Self { http, urls, trace, n: 0.into(), sesion_abierta: false })
+        Ok(Self { http, urls, trace, n: 0.into(), diag: None, hist: Default::default(), volcados: 0.into(), sesion_abierta: false })
+    }
+
+    /// Activa los diagnósticos automáticos en `dir` (p. ej. `<logs>/diagnostico`).
+    pub fn con_diagnostico(mut self, dir: PathBuf) -> Self {
+        self.diag = Some(dir);
+        self
+    }
+
+    fn anotar(&self, metodo: &str, url: &str, cuerpo: &str, estado: u16, bytes: usize, ms: u128) {
+        // Solo los NOMBRES de los campos enviados, nunca sus valores (ahí va la contraseña).
+        let campos: Vec<&str> = if metodo == "POST" { cuerpo.split('&').filter_map(|p| p.split('=').next()).filter(|k| !k.starts_with("__")).take(12).collect() } else { vec![] };
+        let l = format!("{} {metodo} {url} → {estado} {bytes}B {ms}ms{}", chrono::Local::now().format("%H:%M:%S%.3f"), if campos.is_empty() { String::new() } else { format!(" [{}]", campos.join(",")) });
+        tracing::debug!("portal: {l}");
+        if estado >= 400 {
+            tracing::warn!("portal: respuesta HTTP {estado} en {metodo} {url}");
+        }
+        if let Ok(mut h) = self.hist.lock() {
+            if h.len() >= 60 {
+                h.pop_front();
+            }
+            h.push_back(l);
+        }
+    }
+
+    /// Guarda en disco la respuesta que falló y las últimas peticiones, para poder arreglar el fallo después.
+    fn volcar(&self, motivo: &str, cuerpo: &[u8]) {
+        let Some(dir) = &self.diag else { return };
+        if self.volcados.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 30 {
+            return; // tope por sesión
+        }
+        let nombre = format!("{}_{}", chrono::Local::now().format("%Y%m%d-%H%M%S%.3f"), motivo.replace([' ', '/', ':'], "_"));
+        let d = dir.join(&nombre);
+        if std::fs::create_dir_all(&d).is_err() {
+            return;
+        }
+        let hist = self.hist.lock().map(|h| h.iter().cloned().collect::<Vec<_>>().join("\n")).unwrap_or_default();
+        let _ = std::fs::write(d.join("historial.txt"), format!("motivo: {motivo}\n\n{hist}\n"));
+        let _ = std::fs::write(d.join("respuesta.bin"), &cuerpo[..cuerpo.len().min(2_000_000)]);
+        tracing::warn!("portal: diagnóstico guardado en {} ({motivo})", d.display());
+        // Se conservan solo los 60 más recientes.
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            let mut v: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            v.sort();
+            let sobran = v.len().saturating_sub(60);
+            for p in v.into_iter().take(sobran) {
+                let _ = std::fs::remove_dir_all(p);
+            }
+        }
+    }
+
+    /// Registra, vuelca y devuelve el error: un solo punto para todos los fallos del portal.
+    fn fallo<T>(&self, motivo: &str, cuerpo: &[u8], e: PortalError) -> Result<T, PortalError> {
+        tracing::warn!("portal: {motivo}: {e}");
+        self.volcar(motivo, cuerpo);
+        Err(e)
     }
 
     /// Guarda cada intercambio (sin contraseña) para depurar contra el portal real.
@@ -108,9 +168,17 @@ impl PortalClient {
     async fn enviar(&self, req: reqwest::RequestBuilder, metodo: &str, cuerpo: &str) -> Result<(u16, Vec<u8>), PortalError> {
         let r = req.build()?;
         let url = r.url().to_string();
-        let resp = self.http.execute(r).await?;
+        let t0 = std::time::Instant::now();
+        let resp = match self.http.execute(r).await {
+            Ok(x) => x,
+            Err(e) => {
+                tracing::warn!("portal: fallo de red en {metodo} {url}: {e}");
+                return Err(e.into());
+            }
+        };
         let st = resp.status().as_u16();
         let b = resp.bytes().await?.to_vec();
+        self.anotar(metodo, &url, cuerpo, st, b.len(), t0.elapsed().as_millis());
         self.traza(metodo, &url, cuerpo, st, &b);
         Ok((st, b))
     }
@@ -123,10 +191,12 @@ impl PortalClient {
     /// GET que devuelve también la URL final tras las redirecciones HTTP.
     async fn get_con_url(&self, url: &str) -> Result<(String, String), PortalError> {
         let r = self.http.get(url).build()?;
+        let t0 = std::time::Instant::now();
         let resp = self.http.execute(r).await?;
         let st = resp.status().as_u16();
         let final_url = resp.url().to_string();
         let b = resp.bytes().await?.to_vec();
+        self.anotar("GET", &final_url, "", st, b.len(), t0.elapsed().as_millis());
         self.traza("GET", &final_url, "", st, &b);
         Ok((final_url, String::from_utf8_lossy(&b).into_owned()))
     }
@@ -182,15 +252,17 @@ impl PortalClient {
             // El formulario real no trae `action`: el navegador publica en la misma URL del login.
             let r = self.post_form(&url_login, &campos, false).await?;
             if r.contains("Captcha no v") || r.contains("captcha") && r.contains("var error") {
+                tracing::warn!("portal: captcha rechazado (intento {intento} de 3)");
                 if intento == 3 {
                     return Err(PortalError::Captcha);
                 }
                 continue;
             }
             if let Some(m) = html::mensaje_error(&r) {
-                return Err(PortalError::Sesion(format!("el SAT rechazó el acceso: {m}")));
+                return self.fallo("login_rechazado", r.as_bytes(), PortalError::Sesion(format!("el SAT rechazó el acceso: {m}")));
             }
             if r.contains("Credenciales invalidas") {
+                tracing::warn!("portal: el SAT rechazó RFC o contraseña");
                 return Err(PortalError::Credenciales);
             }
             // El SAT responde con una redirección JS (p. ej. a /nidp/app?sid=0); hay que seguirla.
@@ -218,20 +290,25 @@ impl PortalClient {
         if html::form_wsfed(&pag).is_none() {
             pag = self.get(&format!("{a}/nidp/wsfed/ep?sid=0")).await?;
         }
-        let (action, campos) = html::form_wsfed(&pag).ok_or_else(|| PortalError::Sesion("sin formulario WS-Federation".into()))?;
+        let Some((action, campos)) = html::form_wsfed(&pag) else {
+            return self.fallo("login_sin_wsfed", pag.as_bytes(), PortalError::Sesion("sin formulario WS-Federation".into()));
+        };
         let campos: Vec<(String, String)> = ["wa", "wresult", "wctx"].iter().map(|k| ((*k).to_string(), campos.get(*k).cloned().unwrap_or_default())).collect();
         let destino = if action.starts_with("http") { action } else { format!("{p}{action}") };
         let r = self.post_form(&destino, &campos, false).await?;
         if r.contains("cantidad máxima de inicio de sesi") {
-            return Err(PortalError::LimiteSesiones);
+            return self.fallo("limite_sesiones", r.as_bytes(), PortalError::LimiteSesiones);
         }
+        let mut ultima = String::new();
         for _ in 0..3 {
-            if html::sesion_portal_activa(&self.get(&format!("{p}/")).await?) {
+            ultima = self.get(&format!("{p}/")).await?;
+            if html::sesion_portal_activa(&ultima) {
                 self.sesion_abierta = true;
+                tracing::info!("portal: sesión iniciada");
                 return Ok(());
             }
         }
-        Err(PortalError::Sesion("el portal no mostró el menú tras autenticar".into()))
+        self.fallo("sin_menu_tras_login", ultima.as_bytes(), PortalError::Sesion("el portal no mostró el menú tras autenticar".into()))
     }
 
     /// Cierra sesión (siempre llamar, también tras un error).
@@ -269,7 +346,7 @@ impl PortalClient {
     async fn buscar(&self, url: &str, tipo: TipoPortal, r: Rango) -> Result<Busqueda, PortalError> {
         let pagina = self.get(url).await?;
         if html::pagina_error(&pagina) {
-            return Err(PortalError::Inesperada("página de error al abrir la consulta".into()));
+            return self.fallo("pagina_error_consulta", pagina.as_bytes(), PortalError::Inesperada("página de error al abrir la consulta".into()));
         }
         let mut ocultos = html::campos_ocultos(&pagina);
 
@@ -295,7 +372,7 @@ impl PortalClient {
         c2.push(("ctl00$MainContent$BtnBusqueda".into(), "Buscar CFDI".into()));
         let d2 = self.post_form(url, &c2, true).await?;
         if html::pagina_error(&d2) {
-            return Err(PortalError::Inesperada("página de error en la búsqueda".into()));
+            return self.fallo("pagina_error_busqueda", d2.as_bytes(), PortalError::Inesperada("página de error en la búsqueda".into()));
         }
         let (_, paneles) = html::delta_ajax(&d2);
         let texto = if paneles.is_empty() { d2.clone() } else { format!("{d2}{paneles}") };
@@ -314,7 +391,9 @@ impl PortalClient {
             Busqueda::Vacio => return Ok(ResultadoConsulta::Vacio),
             Busqueda::Resultados(texto) => texto,
         };
-        let params = html::parametros_metadata(&texto).ok_or_else(|| PortalError::Inesperada("sin hfParametrosMetadata".into()))?;
+        let Some(params) = html::parametros_metadata(&texto) else {
+            return self.fallo("sin_parametros_metadata", texto.as_bytes(), PortalError::Inesperada("sin hfParametrosMetadata".into()));
+        };
 
         // 3) Solicitud de metadatos (JSON).
         let cuerpo = format!("{{\"Parametros\":\"{}\"}}", base64::engine::general_purpose::STANDARD.encode(params));
@@ -322,11 +401,14 @@ impl PortalClient {
         let (_, b) = self.enviar(rb, "POST", &cuerpo).await?;
         let txt = String::from_utf8_lossy(&b).into_owned();
         if txt.contains("{\"Message\":") || txt.contains("{\"d\":\"Error:") {
-            return Err(PortalError::Inesperada(format!("DescargaMetadatos: {}", txt.chars().take(200).collect::<String>())));
+            return self.fallo("descarga_metadatos", &b, PortalError::Inesperada(format!("DescargaMetadatos: {}", txt.chars().take(200).collect::<String>())));
         }
         let v: serde_json::Value = serde_json::from_str(&txt).map_err(|e| PortalError::Inesperada(e.to_string()))?;
         let msg = v.get("d").and_then(|d| d.as_str()).unwrap_or_default();
-        html::guid_descarga(msg).map(ResultadoConsulta::Descarga).ok_or_else(|| PortalError::Inesperada(format!("sin GUID en: {msg}")))
+        match html::guid_descarga(msg) {
+            Some(g) => Ok(ResultadoConsulta::Descarga(g)),
+            None => self.fallo("sin_guid_metadatos", &b, PortalError::Inesperada(format!("sin GUID en: {msg}"))),
+        }
     }
 
     // ───────────────────── XML por comprobante ─────────────────────
@@ -358,14 +440,14 @@ impl PortalClient {
         let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).map(<[u8]>::to_vec).unwrap_or(b);
         let txt = String::from_utf8_lossy(&b);
         if html::cuota_agotada(&txt) {
-            return Err(PortalError::CuotaAgotada);
+            return self.fallo("cuota_xml", &b, PortalError::CuotaAgotada);
         }
         let t = txt.trim_start();
         if st == 200 && (t.starts_with("<?xml") || t.starts_with("<cfdi:") || t.starts_with("<Comprobante")) {
             return Ok(b);
         }
         let visto: String = html::texto_visible(&txt).chars().take(160).collect();
-        Err(PortalError::Inesperada(format!("el SAT no devolvió un XML (HTTP {st}): {visto}")))
+        self.fallo("xml_inesperado", &b, PortalError::Inesperada(format!("el SAT no devolvió un XML (HTTP {st}): {visto}")))
     }
 
     /// PDF (representación impresa) de un comprobante: el portal lo genera con un PageMethod
@@ -377,19 +459,21 @@ impl PortalClient {
         let (st, b) = self.enviar(rb, "POST", &cuerpo).await?;
         let txt = String::from_utf8_lossy(&b).into_owned();
         if html::cuota_agotada(&txt) {
-            return Err(PortalError::CuotaAgotada);
+            return self.fallo("cuota_pdf", &b, PortalError::CuotaAgotada);
         }
-        let v: serde_json::Value = serde_json::from_str(&txt).map_err(|_| PortalError::Inesperada(format!("PDF: respuesta inesperada (HTTP {st})")))?;
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else {
+            return self.fallo("pdf_respuesta_inesperada", &b, PortalError::Inesperada(format!("PDF: respuesta inesperada (HTTP {st})")));
+        };
         let dest = v.get("d").and_then(|d| d.as_str()).unwrap_or_default();
         if dest.is_empty() {
-            return Err(PortalError::Inesperada("PDF: el SAT no devolvió la dirección del archivo".into()));
+            return self.fallo("pdf_sin_direccion", &b, PortalError::Inesperada("PDF: el SAT no devolvió la dirección del archivo".into()));
         }
         let dest = if dest.starts_with("http") { dest.to_string() } else { format!("{}/{}", self.urls.portal, dest.trim_start_matches('/')) };
         let (st, pdf) = self.get_bytes(&dest).await?;
         if st == 200 && pdf.starts_with(b"%PDF") {
             return Ok(pdf);
         }
-        Err(PortalError::Inesperada(format!("PDF: el SAT no devolvió un PDF (HTTP {st})")))
+        self.fallo("pdf_no_es_pdf", &pdf, PortalError::Inesperada(format!("PDF: el SAT no devolvió un PDF (HTTP {st})")))
     }
 
     // ───────────────────── recuperar descargas ─────────────────────
@@ -407,9 +491,9 @@ impl PortalClient {
                         return Ok(Some(b));
                     }
                     if html::cuota_agotada(&String::from_utf8_lossy(&b)) {
-                        return Err(PortalError::CuotaAgotada);
+                        return self.fallo("cuota_zip", &b, PortalError::CuotaAgotada);
                     }
-                    return Err(PortalError::Inesperada(format!("la descarga {guid} no devolvió un zip (HTTP {st})")));
+                    return self.fallo("zip_inesperado", &b, PortalError::Inesperada(format!("la descarga {guid} no devolvió un zip (HTTP {st})")));
                 }
                 Recuperacion::Postback { folio, token } => {
                     // Lo mismo que hace el navegador: llena los dos campos ocultos y «pulsa» el LinkButton.
@@ -430,13 +514,13 @@ impl PortalClient {
                             let dest = if dest.starts_with("http") { dest } else { format!("{}/{}", self.urls.portal, dest.trim_start_matches('/')) };
                             b = self.get_bytes(&dest).await?.1;
                         } else if html::cuota_agotada(&txt) {
-                            return Err(PortalError::CuotaAgotada);
+                            return self.fallo("cuota_zip", txt.as_bytes(), PortalError::CuotaAgotada);
                         }
                     }
                     if b.starts_with(b"PK") {
                         return Ok(Some(b));
                     }
-                    return Err(PortalError::Inesperada(format!("la descarga {guid} no devolvió un zip (HTTP {st}); revisa la traza")));
+                    return self.fallo("zip_inesperado", &b, PortalError::Inesperada(format!("la descarga {guid} no devolvió un zip (HTTP {st})")));
                 }
                 Recuperacion::Pendiente | Recuperacion::NoListada => tokio::time::sleep(espera).await,
             }

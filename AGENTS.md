@@ -22,6 +22,19 @@ sin que lo pida el usuario.
   pruebas antes de construir instaladores.
 - **Idioma.** Textos de la interfaz, mensajes de error y documentación en español.
 
+## Diagnóstico
+
+La app registra todo lo necesario para arreglar errores en `<datos de la app>/logs/` (en macOS:
+`~/Library/Application Support/descarga-sat/logs/`; botón «Abrir carpeta de registros» en Configuración):
+
+- `descarga-sat.log.<fecha>`: registro diario (30 días) con cada corrida del portal (parámetros, consultas, tramos,
+  XML/PDF fallidos, importaciones, resumen), errores de la interfaz (`target: ui`) y pánicos. Nunca lleva la CIEC.
+- `diagnostico/<fecha>_<motivo>/`: cuando el portal responde algo inesperado (XML que no es XML, cuota, login, página de
+  error…) se guarda `respuesta.bin` (lo que devolvió el SAT) y `historial.txt` (las últimas 60 peticiones con estado,
+  tamaño y tiempo; de los POST solo los nombres de campo). Máximo 60 carpetas.
+- Primer paso al investigar un fallo: leer el log del día y la carpeta de diagnóstico más reciente antes de suponer causas.
+- `PORTAL_TRACE_DIR=/ruta` sigue existiendo para volcar TODAS las peticiones (contiene datos del contribuyente).
+
 ## Estructura
 
 - `crates/sat-core`: librería (`sat_core`) y CLI `satctl`. Canal portal (`portal/`), importación a MySQL, reportes, listas negras.
