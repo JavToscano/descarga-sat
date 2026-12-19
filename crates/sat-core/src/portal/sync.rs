@@ -536,7 +536,11 @@ async fn bajar_uno<'a>(
                 Ok(b) => {
                     break match escribir_atomico(&ruta, &b).await {
                         Ok(()) => Bajada::Nueva(f.uuid.clone(), ruta),
-                        Err(e) => Bajada::Grave(e.into()),
+                        Err(e) => {
+                            // Un fallo al escribir no tira la corrida: ese comprobante queda como fallido y si se repite 8 veces seguidas se detiene.
+                            tracing::warn!("portal: no se pudo guardar {}: {e}", f.uuid);
+                            Bajada::Fallo(f.uuid.clone(), format!("no se pudo guardar el archivo: {e}"))
+                        }
                     };
                 }
                 Err(PortalError::CuotaAgotada(m)) => {

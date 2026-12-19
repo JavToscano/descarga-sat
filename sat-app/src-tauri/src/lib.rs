@@ -39,6 +39,11 @@ pub fn run() {
             logs.display()
         );
     }
+    // macOS limita a 256 archivos abiertos por proceso; con cientos de descargas a la vez (un socket cada una) no alcanza.
+    match rlimit::increase_nofile_limit(10_240) {
+        Ok(n) => tracing::info!("límite de archivos abiertos: {n}"),
+        Err(e) => tracing::warn!("no se pudo subir el límite de archivos abiertos: {e}"),
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
