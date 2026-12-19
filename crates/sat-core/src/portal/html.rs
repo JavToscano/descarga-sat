@@ -30,6 +30,15 @@ pub fn texto_visible(h: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// La frase con la que el SAT explica el límite (p. ej. «…máximo de 2,000 archivos por día»), tal cual la muestra.
+pub fn mensaje_cuota(h: &str) -> String {
+    let v = texto_visible(h);
+    match v.find(MSG_CUOTA_XML) {
+        Some(i) => v[i..].chars().take(220).collect(),
+        None => MSG_CUOTA_XML.to_string(),
+    }
+}
+
 /// ¿El SAT dice de verdad que se agotó la cuota? Solo cuenta el aviso en el cuerpo visible o el campo
 /// oculto marcado por el servidor; el texto dentro del `<script>` está en cualquier página y no prueba nada.
 pub fn cuota_agotada(h: &str) -> bool {

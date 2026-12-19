@@ -25,8 +25,8 @@ pub enum PortalError {
     Sesion(String),
     #[error("respuesta inesperada del portal: {0}")]
     Inesperada(String),
-    #[error("cuota diaria de descargas del SAT agotada")]
-    CuotaAgotada,
+    #[error("cuota diaria de descargas del SAT agotada: {0}")]
+    CuotaAgotada(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -79,6 +79,7 @@ pub struct PortalClient {
     /// Últimas peticiones (método, URL, estado, tamaño, ms), sin cuerpos ni contraseñas.
     hist: std::sync::Mutex<std::collections::VecDeque<String>>,
     volcados: std::sync::atomic::AtomicU32,
+    por_motivo: std::sync::Mutex<std::collections::HashMap<String, u32>>,
     pub sesion_abierta: bool,
 }
 
@@ -97,7 +98,7 @@ impl PortalClient {
         if let Some(t) = &trace {
             let _ = std::fs::create_dir_all(t);
         }
-        Ok(Self { http, urls, trace, n: 0.into(), diag: None, hist: Default::default(), volcados: 0.into(), sesion_abierta: false })
+        Ok(Self { http, urls, trace, n: 0.into(), diag: None, hist: Default::default(), volcados: 0.into(), por_motivo: Default::default(), sesion_abierta: false })
     }
 
     /// Activa los diagnósticos automáticos en `dir` (p. ej. `<logs>/diagnostico`).
@@ -125,6 +126,14 @@ impl PortalClient {
     /// Guarda en disco la respuesta que falló y las últimas peticiones, para poder arreglar el fallo después.
     fn volcar(&self, motivo: &str, cuerpo: &[u8]) {
         let Some(dir) = &self.diag else { return };
+        // Con varias descargas en paralelo el mismo fallo llega varias veces: máximo 2 volcados por motivo.
+        if let Ok(mut m) = self.por_motivo.lock() {
+            let n = m.entry(motivo.to_string()).or_insert(0);
+            *n += 1;
+            if *n > 2 {
+                return;
+            }
+        }
         if self.volcados.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 30 {
             return; // tope por sesión
         }
@@ -440,7 +449,7 @@ impl PortalClient {
         let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).map(<[u8]>::to_vec).unwrap_or(b);
         let txt = String::from_utf8_lossy(&b);
         if html::cuota_agotada(&txt) {
-            return self.fallo("cuota_xml", &b, PortalError::CuotaAgotada);
+            return self.fallo("cuota_xml", &b, PortalError::CuotaAgotada(html::mensaje_cuota(&txt)));
         }
         let t = txt.trim_start();
         if st == 200 && (t.starts_with("<?xml") || t.starts_with("<cfdi:") || t.starts_with("<Comprobante")) {
@@ -459,7 +468,7 @@ impl PortalClient {
         let (st, b) = self.enviar(rb, "POST", &cuerpo).await?;
         let txt = String::from_utf8_lossy(&b).into_owned();
         if html::cuota_agotada(&txt) {
-            return self.fallo("cuota_pdf", &b, PortalError::CuotaAgotada);
+            return self.fallo("cuota_pdf", &b, PortalError::CuotaAgotada(html::mensaje_cuota(&txt)));
         }
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else {
             return self.fallo("pdf_respuesta_inesperada", &b, PortalError::Inesperada(format!("PDF: respuesta inesperada (HTTP {st})")));
@@ -491,7 +500,7 @@ impl PortalClient {
                         return Ok(Some(b));
                     }
                     if html::cuota_agotada(&String::from_utf8_lossy(&b)) {
-                        return self.fallo("cuota_zip", &b, PortalError::CuotaAgotada);
+                        return self.fallo("cuota_zip", &b, PortalError::CuotaAgotada(html::mensaje_cuota(&String::from_utf8_lossy(&b))));
                     }
                     return self.fallo("zip_inesperado", &b, PortalError::Inesperada(format!("la descarga {guid} no devolvió un zip (HTTP {st})")));
                 }
@@ -514,7 +523,7 @@ impl PortalClient {
                             let dest = if dest.starts_with("http") { dest } else { format!("{}/{}", self.urls.portal, dest.trim_start_matches('/')) };
                             b = self.get_bytes(&dest).await?.1;
                         } else if html::cuota_agotada(&txt) {
-                            return self.fallo("cuota_zip", txt.as_bytes(), PortalError::CuotaAgotada);
+                            return self.fallo("cuota_zip", txt.as_bytes(), PortalError::CuotaAgotada(html::mensaje_cuota(&txt)));
                         }
                     }
                     if b.starts_with(b"PK") {

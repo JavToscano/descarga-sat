@@ -211,6 +211,8 @@ pub struct ResumenXml {
     pub fallidos: Vec<String>,
     /// El SAT dijo «Ya no puedes descargar más documentos»: se reanuda otro día (lo ya bajado no se repite).
     pub cuota_agotada: bool,
+    /// Lo que dijo el SAT al negarse (el límite exacto).
+    pub mensaje_cuota: Option<String>,
     /// El SAT dejó de entregar XML sin decir que es la cuota (sesión caída, bloqueo…): lo último que respondió.
     pub bloqueo: Option<String>,
 }
@@ -303,8 +305,9 @@ pub async fn descargar_xml(
                                 res.fallidos.push(u);
                                 pdf
                             }
-                            Bajada::Cuota => {
+                            Bajada::Cuota(m) => {
                                 res.cuota_agotada = true;
+                                res.mensaje_cuota = Some(m);
                                 None
                             }
                             Bajada::Grave(e) => {
@@ -331,7 +334,7 @@ pub async fn descargar_xml(
                     tracing::info!("portal: tramo terminado: {} XML en disco, {} ya existían, {} fallidos, {} PDF ({} con error)", res.xmls.len(), res.ya_existian, res.fallidos.len(), res.pdfs, res.pdfs_fallidos);
                     if res.cuota_agotada {
                         tracing::warn!("portal: el SAT agotó la cuota diaria de XML");
-                        progreso("El SAT indicó que ya no puedes descargar más XML por hoy; lo descargado se conserva.".into());
+                        progreso(format!("El SAT indicó: {}", res.mensaje_cuota.clone().unwrap_or_default()));
                         return Ok(res);
                     }
                     if op.cancelado() {
@@ -394,9 +397,9 @@ async fn bajar_uno<'a>(
                 Ok(()) => Bajada::Nueva(f.uuid.clone(), ruta, pdf),
                 Err(e) => Bajada::Grave(e.into()),
             },
-            Err(PortalError::CuotaAgotada) => {
+            Err(PortalError::CuotaAgotada(m)) => {
                 parar.store(true, Relaxed);
-                Bajada::Cuota
+                Bajada::Cuota(m)
             }
             Err(PortalError::Inesperada(m)) => {
                 tracing::warn!("portal: XML {} falló: {m}", f.uuid);
@@ -418,7 +421,7 @@ enum Bajada {
     Existe(String, PathBuf, Option<bool>),
     Nueva(String, PathBuf, Option<bool>),
     Fallo(String, String, Option<bool>),
-    Cuota,
+    Cuota(String),
     Grave(PortalError),
     Omitida,
 }

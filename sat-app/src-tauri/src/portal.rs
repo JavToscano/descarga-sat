@@ -208,6 +208,7 @@ async fn pasos_con_tmp(
     // Mes por mes: cada mes se importa a la base en cuanto termina, así un cierre inesperado no deja nada sin registrar.
     let (mut nuevos, mut existian, mut importados, mut pdfs, mut pdfs_mal) = (0u32, 0u32, 0usize, 0u32, 0u32);
     let (mut consultas, mut particiones, mut vacias, mut con_error, mut sin_resolver, mut cuota) = (0u32, 0u32, 0u32, 0usize, 0usize, false);
+    let mut dijo_sat = String::new();
     let mut bloqueo: Option<String> = None;
     for mes in sat_core::portal::rango::meses(p.desde, p.hasta) {
         if cancelado() || cuota {
@@ -222,6 +223,9 @@ async fn pasos_con_tmp(
         con_error += x.fallidos.len();
         sin_resolver += x.sin_resolver.len();
         cuota = x.cuota_agotada;
+        if let Some(m) = x.mensaje_cuota {
+            dijo_sat = m;
+        }
         if x.bloqueo.is_some() {
             bloqueo = x.bloqueo;
             break;
@@ -230,7 +234,7 @@ async fn pasos_con_tmp(
     partes.push(format!("{nuevos} XML nuevos ({existian} ya estaban), {importados} CFDI importados"));
     partes.push(format!("{pdfs} PDF{}", if pdfs_mal > 0 { format!(" ({pdfs_mal} con error)") } else { String::new() }));
     if cuota {
-        partes.push("el SAT agotó tu cuota diaria de XML: vuelve a correrlo mañana y continúa donde se quedó".into());
+        partes.push(format!("el SAT negó más descargas: «{dijo_sat}». Vuelve a correrlo después y continúa donde se quedó"));
     }
     if let Some(m) = bloqueo {
         partes.push(format!("el SAT dejó de entregar XML y se detuvo (no dijo que fuera la cuota). Respuesta: {m}"));
