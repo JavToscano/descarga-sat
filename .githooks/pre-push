@@ -1,0 +1,18 @@
+#!/bin/sh
+# Ningún push sale si no pasan las pruebas. Activar una vez por clon: git config core.hooksPath .githooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+export DATABASE_URL="${DATABASE_URL:-mysql://root:dev@127.0.0.1:3410/descarga_sat}"
+
+if ! (command -v nc >/dev/null && nc -z 127.0.0.1 3410) 2>/dev/null && [ "$DATABASE_URL" = "mysql://root:dev@127.0.0.1:3410/descarga_sat" ]; then
+  echo "pre-push: MySQL de pruebas apagado. Ejecuta: docker compose up -d" >&2
+  exit 1
+fi
+
+echo "pre-push: clippy…"
+cargo clippy --workspace --all-targets -- -D warnings
+echo "pre-push: pruebas de Rust…"
+cargo test --workspace -q
+echo "pre-push: frontend…"
+(cd sat-app && pnpm check && pnpm build)
+echo "pre-push: todo en orden."

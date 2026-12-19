@@ -6,7 +6,33 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 jobs:
+  # Los instaladores solo se construyen si pasan las pruebas.
+  pruebas:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env: { MYSQL_ROOT_PASSWORD: dev, MYSQL_DATABASE: descarga_sat }
+        ports: ["3410:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pdev" --health-interval=5s --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:dev@127.0.0.1:3410/descarga_sat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: sat-app/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile && pnpm check && pnpm build
+        working-directory: sat-app
   bundle:
+    needs: pruebas
     strategy:
       fail-fast: false
       matrix:

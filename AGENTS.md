@@ -15,6 +15,10 @@ servicio SOAP con e.firma, y portal del SAT con RFC + CIEC (XML, PDF y metadatos
   probarlo contra el SAT real.
 - **No versionar** material de ingeniería inversa del programa original ni datos reales de contribuyentes
   (RFC, XML, PDF, trazas). Ver `.gitignore`.
+- **Cada push debe pasar las pruebas.** No hay CI por push: lo garantiza el hook `.githooks/pre-push`
+  (clippy, `cargo test` con MySQL y `pnpm check`/`build`). Actívalo una vez por clon con
+  `git config core.hooksPath .githooks` y no uses `--no-verify`. El workflow de release también corre las
+  pruebas antes de construir instaladores.
 - **Idioma.** Textos de la interfaz, mensajes de error y documentación en español.
 
 ## Estructura
