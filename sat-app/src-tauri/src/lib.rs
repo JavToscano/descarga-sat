@@ -56,7 +56,6 @@ pub fn run() {
             commands::paquetes_list,
             commands::reporte,
             commands::reporte_exportar,
-            commands::bitacora,
             commands::config_get,
             commands::config_set,
             commands::db_probar,

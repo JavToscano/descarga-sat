@@ -5,19 +5,17 @@
   import Contribuyentes from './views/Contribuyentes.svelte'
   import Bandeja from './views/Bandeja.svelte'
   import Reportes from './views/Reportes.svelte'
-  import Bitacora from './views/Bitacora.svelte'
   import Configuracion from './views/Configuracion.svelte'
   import Portal from './views/Portal.svelte'
   import PortalCaptcha from '$lib/PortalCaptcha.svelte'
   import { portal, iniciarStorePortal } from '$lib/portal.svelte'
-  import { Users, Globe, Inbox, BarChart3, ScrollText, Settings } from 'lucide-svelte'
+  import { Users, Globe, Inbox, BarChart3, Settings } from 'lucide-svelte'
 
   const VISTAS = [
     { id: 'contribuyentes', titulo: 'Contribuyentes', icono: Users },
     { id: 'portal', titulo: 'Portal SAT (CIEC)', icono: Globe },
     { id: 'bandeja', titulo: 'Historial', icono: Inbox },
     { id: 'reportes', titulo: 'Reportes', icono: BarChart3 },
-    { id: 'bitacora', titulo: 'Bitácora', icono: ScrollText },
     { id: 'config', titulo: 'Configuración', icono: Settings },
   ] as const
 
@@ -54,7 +52,6 @@
       {:else if vista === 'portal'}<Portal />
       {:else if vista === 'bandeja'}<Bandeja />
       {:else if vista === 'reportes'}<Reportes />
-      {:else if vista === 'bitacora'}<Bitacora />
       {:else}<Configuracion />{/if}
     </div>
   </main>

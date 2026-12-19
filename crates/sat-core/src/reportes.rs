@@ -124,31 +124,6 @@ pub async fn resumen(pool: &MySqlPool) -> Result<Tabla, EngineError> {
     tabla(q, pool).await
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct FiltroBitacora {
-    pub entidad: Option<String>,
-    pub desde: Option<NaiveDateTime>,
-    pub hasta: Option<NaiveDateTime>,
-    pub limite: Option<u32>,
-}
-
-/// Visor de `audit_trail` (más reciente primero).
-pub async fn bitacora(pool: &MySqlPool, f: &FiltroBitacora) -> Result<Tabla, EngineError> {
-    let q = sqlx::query(
-        "SELECT CAST(ts AS CHAR) AS ts, nivel, entidad, entidad_id, mensaje FROM audit_trail \
-         WHERE (? IS NULL OR entidad = ?) AND (? IS NULL OR ts >= ?) AND (? IS NULL OR ts <= ?) \
-         ORDER BY id DESC LIMIT ?",
-    )
-    .bind(&f.entidad)
-    .bind(&f.entidad)
-    .bind(f.desde)
-    .bind(f.desde)
-    .bind(f.hasta)
-    .bind(f.hasta)
-    .bind(f.limite.unwrap_or(500));
-    tabla(q, pool).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

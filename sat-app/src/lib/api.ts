@@ -9,7 +9,7 @@ export type AppConfig = {
   mysql_dsn: string
   descargas_dir: string | null
 }
-export type ReporteTipo = 'solicitudes' | 'no-importados' | 'resumen' | 'bitacora' | 'listas'
+export type ReporteTipo = 'solicitudes' | 'no-importados' | 'resumen' | 'listas'
 
 export type PortalParams = { contribuyente_id: number; ciec: string; tipo: 'emitidos' | 'recibidos' | 'ambos'; desde: string; hasta: string }
 export type PortalEvento =
@@ -58,8 +58,6 @@ function mock(cmd: string, args: Record<string, unknown>): unknown {
     case 'reporte':
       if (args.tipo === 'listas') return { headers: ['uuid', 'fecha_emision', 'rfc_emisor', 'emisor', 'lista', 'situacion', 'alerta', 'publicado', 'definitivo', 'emitido_desde_publicacion', 'total', 'episodios'], rows: [['00000000-0000-0000-0000-000000000001', '2026-03-01', 'ZZT160801AR0', 'ZIG ZAG TRANS', '69B', 'Definitivo', 'Alta', '2025-07-14', '2026-03-19', 'Sí', '1160.00', '1']] }
       return mockSolicitudes
-    case 'bitacora':
-      return { headers: ['ts', 'nivel', 'entidad', 'entidad_id', 'mensaje'], rows: [['2024-04-02 10:03:11', 'INFO', 'paquete', '5', 'descargado PKG-1 (120 archivos)'], ['2024-04-02 10:02:40', 'WARN', 'paquete', '6', 'vencido (5007); la solicitud se re-solicitará']] }
     case 'config_get': return mockCfg
     case 'config_set': case 'contribuyente_delete': return null
     case 'db_probar': return null
@@ -95,7 +93,6 @@ export const api = {
   paquetes: (solicitudId: number) => call<Tabla>('paquetes_list', { solicitudId }),
   reporte: (tipo: ReporteTipo, contribuyenteId?: number | null) => call<Tabla>('reporte', { tipo, contribuyenteId: contribuyenteId ?? null }),
   exportarReporte: (tipo: ReporteTipo, path: string) => call<number>('reporte_exportar', { tipo, path }),
-  bitacora: (entidad?: string, limite = 200) => call<Tabla>('bitacora', { entidad: entidad || null, limite }),
   config: () => call<AppConfig>('config_get'),
   guardarConfig: (cfg: AppConfig) => call<void>('config_set', { cfg }),
   portalIniciar: (p: PortalParams) => call<void>('portal_iniciar', { p }),

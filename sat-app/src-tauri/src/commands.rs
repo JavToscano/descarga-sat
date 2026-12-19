@@ -1,7 +1,7 @@
 use crate::state::Shared;
 use sat_core::config::Config;
 use sat_core::repo::{self, Contribuyente};
-use sat_core::reportes::{self, FiltroBitacora, FiltroSolicitudes, Tabla};
+use sat_core::reportes::{self, FiltroSolicitudes, Tabla};
 use tauri::State;
 
 type R<T> = Result<T, String>;
@@ -88,7 +88,6 @@ async fn tabla_de(st: &Shared, tipo: &str, contribuyente_id: Option<i64>) -> R<T
         "no-importados" => reportes::no_importados(&pool, contribuyente_id).await,
         "resumen" => reportes::resumen(&pool).await,
         "listas" => sat_core::listas::emisores_en_listas(&pool, contribuyente_id).await,
-        "bitacora" => reportes::bitacora(&pool, &FiltroBitacora::default()).await,
         o => return Err(format!("Reporte desconocido: {o}")),
     }
     .map_err(s)
@@ -108,25 +107,6 @@ pub async fn reporte_exportar(st: State<'_, Shared>, tipo: String, path: String)
     let t = tabla_de(&st, &tipo, None).await?;
     std::fs::write(&path, t.to_csv()).map_err(|e| format!("No se pudo escribir {path}: {e}"))?;
     Ok(t.rows.len())
-}
-
-#[tauri::command]
-pub async fn bitacora(
-    st: State<'_, Shared>,
-    entidad: Option<String>,
-    limite: Option<u32>,
-) -> R<Tabla> {
-    let pool = st.pool().await?;
-    reportes::bitacora(
-        &pool,
-        &FiltroBitacora {
-            entidad: entidad.filter(|e| !e.is_empty()),
-            limite,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(s)
 }
 
 #[tauri::command]

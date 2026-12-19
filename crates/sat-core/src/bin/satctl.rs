@@ -32,7 +32,7 @@ enum Cmd {
         #[arg(long)]
         buscar: Option<String>,
     },
-    /// Reportes: solicitudes | no-importados | resumen | bitacora (CSV con --csv <archivo>).
+    /// Reportes: solicitudes | no-importados | resumen (CSV con --csv <archivo>).
     Report {
         tipo: String,
         #[arg(long)]
@@ -210,7 +210,6 @@ async fn main() -> Result<()> {
                 }
                 "no-importados" => r::no_importados(&pool, contribuyente).await?,
                 "resumen" => r::resumen(&pool).await?,
-                "bitacora" => r::bitacora(&pool, &Default::default()).await?,
                 "listas" => sat_core::listas::emisores_en_listas(&pool, contribuyente).await?,
                 o => anyhow::bail!("reporte desconocido: {o}"),
             };
