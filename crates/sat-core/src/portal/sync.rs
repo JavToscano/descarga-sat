@@ -527,20 +527,37 @@ async fn bajar_uno<'a>(
     let r = if ruta.exists() {
         Bajada::Existe(f.uuid.clone(), ruta)
     } else {
-        match c.descargar_cfdi(&f.url).await {
-            Ok(b) => match escribir_atomico(&ruta, &b).await {
-                Ok(()) => Bajada::Nueva(f.uuid.clone(), ruta),
-                Err(e) => Bajada::Grave(e.into()),
-            },
-            Err(PortalError::CuotaAgotada(m)) => {
-                parar.store(true, Relaxed);
-                Bajada::Cuota(m)
+        // Como el original: hasta 3 intentos con espera creciente si la red falla (con muchas conexiones a la vez
+        // algunas se caen); un fallo de red agotado cuenta como fallo de ese comprobante, no detiene la corrida.
+        let mut intento = 0u64;
+        loop {
+            intento += 1;
+            match c.descargar_cfdi(&f.url).await {
+                Ok(b) => {
+                    break match escribir_atomico(&ruta, &b).await {
+                        Ok(()) => Bajada::Nueva(f.uuid.clone(), ruta),
+                        Err(e) => Bajada::Grave(e.into()),
+                    };
+                }
+                Err(PortalError::CuotaAgotada(m)) => {
+                    parar.store(true, Relaxed);
+                    break Bajada::Cuota(m);
+                }
+                Err(PortalError::Inesperada(m)) => {
+                    tracing::warn!("portal: XML {} falló: {m}", f.uuid);
+                    break Bajada::Fallo(f.uuid.clone(), m);
+                }
+                Err(PortalError::Http(e)) => {
+                    let causa = super::client::causa_red(&e);
+                    if intento >= 3 {
+                        tracing::warn!("portal: XML {} sin respuesta tras {intento} intentos: {causa}", f.uuid);
+                        break Bajada::Fallo(f.uuid.clone(), format!("error de red: {causa}"));
+                    }
+                    tracing::debug!("portal: XML {} reintento {intento}: {causa}", f.uuid);
+                    tokio::time::sleep(Duration::from_millis(400 * intento)).await;
+                }
+                Err(e) => break Bajada::Grave(e),
             }
-            Err(PortalError::Inesperada(m)) => {
-                tracing::warn!("portal: XML {} falló: {m}", f.uuid);
-                Bajada::Fallo(f.uuid.clone(), m)
-            }
-            Err(e) => Bajada::Grave(e),
         }
     };
     let n = hechos.fetch_add(1, Relaxed) + 1;

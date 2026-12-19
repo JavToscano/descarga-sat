@@ -237,7 +237,7 @@ impl PortalClient {
         let resp = match self.http.execute(r).await {
             Ok(x) => x,
             Err(e) => {
-                tracing::warn!("portal: fallo de red en {metodo} {url}: {e}");
+                tracing::warn!("portal: fallo de red en {metodo} {}: {}", url.split('?').next().unwrap_or(&url), causa_red(&e));
                 return Err(e.into());
             }
         };
@@ -906,3 +906,15 @@ fn redactar(cuerpo: &str) -> String {
 }
 
 pub type Campos = BTreeMap<String, String>;
+
+/// Cadena completa de causas de un error de red (el mensaje de `reqwest` solo dice «error sending request»).
+pub(crate) fn causa_red(e: &reqwest::Error) -> String {
+    use std::error::Error;
+    let mut v = vec![if e.is_timeout() { "tiempo agotado".to_string() } else if e.is_connect() { "no se pudo conectar".to_string() } else { "no se pudo enviar la petición".to_string() }];
+    let mut src = e.source();
+    while let Some(x) = src {
+        v.push(x.to_string());
+        src = x.source();
+    }
+    v.join(" ← ")
+}
