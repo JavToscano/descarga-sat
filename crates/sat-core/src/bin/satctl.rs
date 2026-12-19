@@ -33,6 +33,17 @@ enum Cmd {
     },
     /// Prueba un DSN MySQL.
     DbProbar { dsn: String },
+    /// Reimporta a MySQL los XML que ya están en una carpeta del portal (<dir>/xml/<Recibidos|Emitidos>/*.xml).
+    ImportarXml {
+        #[arg(long)] contribuyente: i64,
+        /// RFC del contribuyente (para la solicitud que se registra).
+        #[arg(long)] rfc: String,
+        /// Carpeta que contiene `xml/` (p. ej. …/descargas/<RFC>/portal).
+        #[arg(long)] dir: PathBuf,
+        /// yyyy-mm-ddTHH:MM:SS (periodo que se anota en la solicitud)
+        #[arg(long)] desde: String,
+        #[arg(long)] hasta: String,
+    },
     /// Descarga/actualiza los listados públicos del SAT (69-B, 69-B Bis, no localizados).
     ListasActualizar {
         /// 69b | 69bis | noloc | todas
@@ -147,6 +158,27 @@ async fn main() -> Result<()> {
                 }
                 None => print!("{}", t.to_csv().trim_start_matches('\u{feff}')),
             }
+        }
+        Cmd::ImportarXml { contribuyente, rfc, dir, desde, hasta } => {
+            use sat_core::portal::sync::importar_xml;
+            use sat_core::portal::TipoPortal;
+            let mut xmls = vec![];
+            for (t, nombre) in [(TipoPortal::Emitidos, "Emitidos"), (TipoPortal::Recibidos, "Recibidos")] {
+                let Ok(rd) = std::fs::read_dir(dir.join("xml").join(nombre)) else { continue };
+                for f in rd.flatten() {
+                    let p = f.path();
+                    if p.extension().is_some_and(|e| e == "xml") {
+                        let uuid = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        xmls.push((t, uuid, p));
+                    }
+                }
+            }
+            println!("{} XML encontrados", xmls.len());
+            let tmp = std::env::temp_dir().join(format!("satctl-import-{}", std::process::id()));
+            std::fs::create_dir_all(&tmp)?;
+            let n = importar_xml(&pool(&dirs).await?, contribuyente, &rfc, parse_dt(&desde)?, parse_dt(&hasta)?, &tmp, &xmls).await;
+            std::fs::remove_dir_all(&tmp).ok();
+            println!("{} CFDI importados", n?);
         }
         Cmd::ListasActualizar { lista, archivo } => {
             use sat_core::listas::{actualizar, descargar_y_actualizar, Lista};
