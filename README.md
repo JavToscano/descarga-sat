@@ -9,7 +9,7 @@ No usa e.firma ni el servicio SOAP de descarga masiva: entra al portal como lo h
 Descarga el instalador de tu sistema en la página de [Releases](https://github.com/JavToscano/descarga-sat/releases):
 
 - **Windows:** `.exe` o `.msi`.
-- **macOS:** `.dmg` (`macos-arm64` para Apple Silicon, `macos-x64` para Intel).
+- **macOS:** `.dmg` para Apple Silicon (M1 o posterior).
 
 Los instaladores no están firmados. En macOS abre la app la primera vez con clic derecho → Abrir; en Windows, SmartScreen pedirá «Más información» → «Ejecutar de todas formas».
 

@@ -1,5 +1,5 @@
 name: release
-# Construye instaladores (NSIS+MSI en Windows, DMG en macOS). Con un tag v* los publica en una release de GitHub;
+# Construye instaladores (NSIS+MSI en Windows, DMG en macOS Apple Silicon). Con un tag v* los publica en una release de GitHub;
 # a mano (workflow_dispatch) solo los deja como artefactos.
 on:
   push:
@@ -43,7 +43,6 @@ jobs:
         include:
           - { os: windows-latest, args: "--bundles nsis,msi", name: windows-x64 }
           - { os: macos-latest, args: "--bundles dmg", name: macos-arm64 }
-          - { os: macos-15-intel, args: "--bundles dmg", name: macos-x64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

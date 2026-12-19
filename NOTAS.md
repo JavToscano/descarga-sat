@@ -14,7 +14,7 @@ Primera versión: cliente de escritorio para descargar CFDI del SAT desde el por
 ## Instalación
 Descarga el instalador de tu sistema:
 - **Windows:** `.exe` (NSIS) o `.msi`.
-- **macOS:** `.dmg` (`macos-arm64` para Apple Silicon, `macos-x64` para Intel).
+- **macOS:** `.dmg` para Apple Silicon (M1 o posterior).
 
 Los instaladores **no están firmados**:
 - En macOS, la primera vez abre la app con clic derecho → Abrir.
@@ -25,5 +25,5 @@ Los instaladores **no están firmados**:
 - RFC y CIEC del contribuyente.
 
 ## Conocido
-- Los instaladores de Windows y de macOS Intel no se han probado en esos sistemas; la versión probada es macOS Apple Silicon.
+- El instalador de Windows no se ha probado en ese sistema; la versión probada es macOS Apple Silicon. No hay versión para Mac Intel.
 - El SAT limita las descargas de comprobantes; si lo alcanzas, la app se detiene y reanuda donde se quedó al volver a correrla.
