@@ -42,8 +42,15 @@ pub struct MockPortal {
 impl MockPortal {
     pub async fn start(cfdis: Vec<Cfdi>, tope: usize) -> Self {
         let server = MockServer::start().await;
-        let state = Arc::new(Mutex::new(PortalState { cfdis, tope, ..Default::default() }));
-        Mock::given(any()).respond_with(Handler(state.clone())).mount(&server).await;
+        let state = Arc::new(Mutex::new(PortalState {
+            cfdis,
+            tope,
+            ..Default::default()
+        }));
+        Mock::given(any())
+            .respond_with(Handler(state.clone()))
+            .mount(&server)
+            .await;
         Self { server, state }
     }
     pub fn url(&self) -> String {
@@ -57,16 +64,29 @@ fn form(body: &[u8]) -> HashMap<String, String> {
     String::from_utf8_lossy(body)
         .split('&')
         .filter_map(|p| p.split_once('='))
-        .map(|(k, v)| (urlencoding::decode(k).map(|s| s.into_owned()).unwrap_or_default(), urlencoding::decode(&v.replace('+', " ")).map(|s| s.into_owned()).unwrap_or_default()))
+        .map(|(k, v)| {
+            (
+                urlencoding::decode(k)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_default(),
+                urlencoding::decode(&v.replace('+', " "))
+                    .map(|s| s.into_owned())
+                    .unwrap_or_default(),
+            )
+        })
         .collect()
 }
 
 fn html(s: impl Into<String>) -> ResponseTemplate {
-    ResponseTemplate::new(200).insert_header("content-type", "text/html; charset=utf-8").set_body_string(s.into())
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "text/html; charset=utf-8")
+        .set_body_string(s.into())
 }
 
 fn campo(f: &HashMap<String, String>, k: &str) -> u32 {
-    f.get(&format!("ctl00$MainContent${k}")).and_then(|v| v.parse().ok()).unwrap_or(0)
+    f.get(&format!("ctl00$MainContent${k}"))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
 }
 
 fn rango(f: &HashMap<String, String>, recibidos: bool) -> Option<(NaiveDateTime, NaiveDateTime)> {
@@ -75,20 +95,44 @@ fn rango(f: &HashMap<String, String>, recibidos: bool) -> Option<(NaiveDateTime,
         chrono::NaiveDate::parse_from_str(v, "%d/%m/%Y").ok()
     };
     if recibidos {
-        let (anio, mes, dia) = (campo(f, "CldFecha$DdlAnio") as i32, campo(f, "CldFecha$DdlMes"), campo(f, "CldFecha$DdlDia"));
+        let (anio, mes, dia) = (
+            campo(f, "CldFecha$DdlAnio") as i32,
+            campo(f, "CldFecha$DdlMes"),
+            campo(f, "CldFecha$DdlDia"),
+        );
         if dia == 0 {
             // Como el portal real: día 0 = todo el mes.
             let ini = chrono::NaiveDate::from_ymd_opt(anio, mes, 1)?.and_hms_opt(0, 0, 0)?;
-            let sig = if mes == 12 { chrono::NaiveDate::from_ymd_opt(anio + 1, 1, 1)? } else { chrono::NaiveDate::from_ymd_opt(anio, mes + 1, 1)? };
+            let sig = if mes == 12 {
+                chrono::NaiveDate::from_ymd_opt(anio + 1, 1, 1)?
+            } else {
+                chrono::NaiveDate::from_ymd_opt(anio, mes + 1, 1)?
+            };
             return Some((ini, sig.pred_opt()?.and_hms_opt(23, 59, 59)?));
         }
         let d = chrono::NaiveDate::from_ymd_opt(anio, mes, dia)?;
-        let ini = d.and_hms_opt(campo(f, "CldFecha$DdlHora"), campo(f, "CldFecha$DdlMinuto"), campo(f, "CldFecha$DdlSegundo"))?;
-        let fin = d.and_hms_opt(campo(f, "CldFecha$DdlHoraFin"), campo(f, "CldFecha$DdlMinutoFin"), campo(f, "CldFecha$DdlSegundoFin"))?;
+        let ini = d.and_hms_opt(
+            campo(f, "CldFecha$DdlHora"),
+            campo(f, "CldFecha$DdlMinuto"),
+            campo(f, "CldFecha$DdlSegundo"),
+        )?;
+        let fin = d.and_hms_opt(
+            campo(f, "CldFecha$DdlHoraFin"),
+            campo(f, "CldFecha$DdlMinutoFin"),
+            campo(f, "CldFecha$DdlSegundoFin"),
+        )?;
         Some((ini, fin))
     } else {
-        let ini = fecha("CldFechaInicial2$Calendario_text")?.and_hms_opt(campo(f, "CldFechaInicial2$DdlHora"), campo(f, "CldFechaInicial2$DdlMinuto"), campo(f, "CldFechaInicial2$DdlSegundo"))?;
-        let fin = fecha("CldFechaFinal2$Calendario_text")?.and_hms_opt(campo(f, "CldFechaFinal2$DdlHora"), campo(f, "CldFechaFinal2$DdlMinuto"), campo(f, "CldFechaFinal2$DdlSegundo"))?;
+        let ini = fecha("CldFechaInicial2$Calendario_text")?.and_hms_opt(
+            campo(f, "CldFechaInicial2$DdlHora"),
+            campo(f, "CldFechaInicial2$DdlMinuto"),
+            campo(f, "CldFechaInicial2$DdlSegundo"),
+        )?;
+        let fin = fecha("CldFechaFinal2$Calendario_text")?.and_hms_opt(
+            campo(f, "CldFechaFinal2$DdlHora"),
+            campo(f, "CldFechaFinal2$DdlMinuto"),
+            campo(f, "CldFechaFinal2$DdlSegundo"),
+        )?;
         Some((ini, fin))
     }
 }
@@ -97,7 +141,10 @@ fn zip_meta(rows: &[Cfdi]) -> Vec<u8> {
     let mut txt = String::from("Uuid~RfcEmisor~NombreEmisor~RfcReceptor~NombreReceptor~RfcPac~FechaEmision~FechaCertificacionSat~Monto~EfectoComprobante~Estatus~FechaCancelacion\n");
     for c in rows {
         let f = c.fecha.format("%Y-%m-%d %H:%M:%S");
-        txt.push_str(&format!("{}~AAA010101AAA~Emisor~BBB020202BBB~Receptor~PAC010101AAA~{f}~{f}~100.00~I~1~\n", c.uuid));
+        txt.push_str(&format!(
+            "{}~AAA010101AAA~Emisor~BBB020202BBB~Receptor~PAC010101AAA~{f}~{f}~100.00~I~1~\n",
+            c.uuid
+        ));
     }
     let mut buf = std::io::Cursor::new(Vec::new());
     {
@@ -114,7 +161,9 @@ impl Respond for Handler {
         let path = req.url.path().to_string();
         let query = req.url.query().unwrap_or_default().to_string();
         let post = req.method.as_str() == "POST";
-        let Ok(mut st) = self.0.lock() else { return ResponseTemplate::new(500) };
+        let Ok(mut st) = self.0.lock() else {
+            return ResponseTemplate::new(500);
+        };
         match path.as_str() {
             "/nidp/app/login" if !post => {
                 st.captchas_pedidos += 1;
@@ -258,7 +307,11 @@ mod serde_like {
     }
     pub fn parse(b: &[u8]) -> Body {
         let s = String::from_utf8_lossy(b);
-        let parametros = s.split("\"Parametros\":\"").nth(1).and_then(|r| r.split('"').next()).map(str::to_string);
+        let parametros = s
+            .split("\"Parametros\":\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .map(str::to_string);
         Body { parametros }
     }
 }

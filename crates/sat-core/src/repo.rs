@@ -11,7 +11,11 @@ pub struct Contribuyente {
     pub activo: bool,
 }
 
-pub async fn contribuyente_create(pool: &MySqlPool, rfc: &str, nombre: &str) -> Result<i64, EngineError> {
+pub async fn contribuyente_create(
+    pool: &MySqlPool,
+    rfc: &str,
+    nombre: &str,
+) -> Result<i64, EngineError> {
     let rfc = rfc.trim().to_uppercase();
     if !(12..=13).contains(&rfc.len()) {
         return Err(EngineError::Invalid(format!("RFC inválido: '{rfc}'")));
@@ -24,7 +28,10 @@ pub async fn contribuyente_create(pool: &MySqlPool, rfc: &str, nombre: &str) -> 
     Ok(r.last_insert_id() as i64)
 }
 
-pub async fn contribuyente_list(pool: &MySqlPool, buscar: Option<&str>) -> Result<Vec<Contribuyente>, EngineError> {
+pub async fn contribuyente_list(
+    pool: &MySqlPool,
+    buscar: Option<&str>,
+) -> Result<Vec<Contribuyente>, EngineError> {
     let like = format!("%{}%", buscar.unwrap_or(""));
     let rows = sqlx::query("SELECT id, rfc, nombre, activo FROM contribuyentes WHERE rfc LIKE ? OR nombre LIKE ? ORDER BY rfc")
         .bind(&like)
@@ -45,13 +52,23 @@ pub async fn contribuyente_list(pool: &MySqlPool, buscar: Option<&str>) -> Resul
 }
 
 pub async fn contribuyente_delete(pool: &MySqlPool, id: i64) -> Result<bool, EngineError> {
-    Ok(sqlx::query("DELETE FROM contribuyentes WHERE id = ?").bind(id).execute(pool).await?.rows_affected() > 0)
+    Ok(sqlx::query("DELETE FROM contribuyentes WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
 }
 
 pub async fn contribuyente_rfc(pool: &MySqlPool, id: i64) -> Result<String, EngineError> {
-    let r = sqlx::query("SELECT rfc FROM contribuyentes WHERE id = ?").bind(id).fetch_optional(pool).await?;
+    let r = sqlx::query("SELECT rfc FROM contribuyentes WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     match r {
         Some(r) => Ok(r.try_get("rfc")?),
-        None => Err(EngineError::Invalid(format!("contribuyente {id} no existe"))),
+        None => Err(EngineError::Invalid(format!(
+            "contribuyente {id} no existe"
+        ))),
     }
 }

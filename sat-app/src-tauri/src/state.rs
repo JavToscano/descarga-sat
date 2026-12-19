@@ -17,7 +17,10 @@ impl Shared {
     pub fn new() -> Result<Self, String> {
         let dirs = AppDirs::system().map_err(|e| e.to_string())?;
         let cfg = Config::load(&dirs.config_file()).map_err(|e| e.to_string())?;
-        Ok(Self { dirs, inner: Arc::new(Mutex::new(Inner { cfg, pool: None })) })
+        Ok(Self {
+            dirs,
+            inner: Arc::new(Mutex::new(Inner { cfg, pool: None })),
+        })
     }
 
     /// Conecta (y migra) la primera vez que se necesita; así la app abre aunque MySQL no esté.
@@ -31,7 +34,9 @@ impl Shared {
             }
             g.cfg.mysql_dsn.clone()
         };
-        let pool = sat_core::db::cambiar_dsn(&dsn, 8).await.map_err(|e| format!("No se pudo conectar a MySQL: {e}"))?;
+        let pool = sat_core::db::cambiar_dsn(&dsn, 8)
+            .await
+            .map_err(|e| format!("No se pudo conectar a MySQL: {e}"))?;
         let mut g = self.inner.lock().await;
         if let Some(p) = &g.pool {
             return Ok(p.clone()); // otro llamador conectó mientras tanto

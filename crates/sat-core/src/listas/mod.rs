@@ -7,7 +7,8 @@ use chrono::{NaiveDate, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::MySqlPool;
 
-const BASE: &str = "https://wu1agsprosta001.blob.core.windows.net/agsc-publicaciones/Datos_abiertos";
+const BASE: &str =
+    "https://wu1agsprosta001.blob.core.windows.net/agsc-publicaciones/Datos_abiertos";
 const BATCH: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +102,10 @@ fn rfc_valido(s: &str) -> bool {
 /// Parsea cualquiera de los tres archivos. Localiza el encabezado por nombre de columna (hay filas
 /// informativas antes) y tolera filas con distinto número de columnas.
 pub fn parsear(texto: &str) -> Result<Parseado, ListaError> {
-    let mut rdr = csv::ReaderBuilder::new().has_headers(false).flexible(true).from_reader(texto.as_bytes());
+    let mut rdr = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(texto.as_bytes());
     let mut out = Parseado::default();
     let mut cols: Option<Columnas> = None;
     for (i, rec) in rdr.records().enumerate() {
@@ -112,7 +116,10 @@ pub fn parsear(texto: &str) -> Result<Parseado, ListaError> {
         let celdas: Vec<String> = rec.iter().map(|c| c.trim().to_string()).collect();
         if cols.is_none() {
             if out.fecha_corte.is_none() {
-                if let Some(c) = celdas.first().filter(|c| c.to_lowercase().starts_with("información actualizada")) {
+                if let Some(c) = celdas
+                    .first()
+                    .filter(|c| c.to_lowercase().starts_with("información actualizada"))
+                {
                     out.fecha_corte = c.split([';', ',']).next().map(|s| s.trim().to_string());
                 }
             }
@@ -120,16 +127,26 @@ pub fn parsear(texto: &str) -> Result<Parseado, ListaError> {
             continue;
         }
         let Some(c) = &cols else { continue };
-        let get = |k: Option<usize>| k.and_then(|k| celdas.get(k)).map(String::as_str).unwrap_or_default();
+        let get = |k: Option<usize>| {
+            k.and_then(|k| celdas.get(k))
+                .map(String::as_str)
+                .unwrap_or_default()
+        };
         let rfc = get(Some(c.rfc)).to_uppercase();
         if rfc.is_empty() {
             continue;
         }
         if !rfc_valido(&rfc) {
-            out.descartadas.push((i + 1, format!("RFC inválido: {rfc}")));
+            out.descartadas
+                .push((i + 1, format!("RFC inválido: {rfc}")));
             continue;
         }
-        let (presunto, desv, defin, sent) = (fecha(get(c.presunto)), fecha(get(c.desvirtuado)), fecha(get(c.definitivo)), fecha(get(c.sentencia)));
+        let (presunto, desv, defin, sent) = (
+            fecha(get(c.presunto)),
+            fecha(get(c.desvirtuado)),
+            fecha(get(c.definitivo)),
+            fecha(get(c.sentencia)),
+        );
         out.entradas.push(Entrada {
             rfc,
             nombre: get(c.nombre).to_string(),
@@ -144,7 +161,9 @@ pub fn parsear(texto: &str) -> Result<Parseado, ListaError> {
     }
     asignar_episodios(&mut out.entradas);
     if cols.is_none() {
-        return Err(ListaError::Formato("no se encontró la fila de encabezado con la columna RFC".into()));
+        return Err(ListaError::Formato(
+            "no se encontró la fila de encabezado con la columna RFC".into(),
+        ));
     }
     Ok(out)
 }
@@ -152,7 +171,8 @@ pub fn parsear(texto: &str) -> Result<Parseado, ListaError> {
 /// Numera los episodios de cada RFC por fecha de publicación (empate: el que aparece después en el
 /// archivo) y marca como vigente el más reciente. No reordena `entradas`.
 pub fn asignar_episodios(entradas: &mut [Entrada]) {
-    let mut por_rfc: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    let mut por_rfc: std::collections::HashMap<String, Vec<usize>> =
+        std::collections::HashMap::new();
     for (i, e) in entradas.iter().enumerate() {
         por_rfc.entry(e.rfc.clone()).or_default().push(i);
     }
@@ -181,11 +201,19 @@ impl Columnas {
     fn desde_encabezado(h: &[String]) -> Option<Self> {
         let l: Vec<String> = h.iter().map(|c| c.to_lowercase()).collect();
         let rfc = l.iter().position(|c| c == "rfc")?;
-        let pub_sat = |palabra: &str| l.iter().position(|c| c.starts_with("publicaci") && c.contains("sat") && c.contains(palabra));
+        let pub_sat = |palabra: &str| {
+            l.iter().position(|c| {
+                c.starts_with("publicaci") && c.contains("sat") && c.contains(palabra)
+            })
+        };
         Some(Self {
             rfc,
-            nombre: l.iter().position(|c| c.starts_with("nombre") || c.starts_with("raz")),
-            situacion: l.iter().position(|c| c.starts_with("situaci") || c == "supuesto"),
+            nombre: l
+                .iter()
+                .position(|c| c.starts_with("nombre") || c.starts_with("raz")),
+            situacion: l
+                .iter()
+                .position(|c| c.starts_with("situaci") || c == "supuesto"),
             primera: l.iter().position(|c| c.contains("primera publicaci")),
             presunto: pub_sat("presunt"),
             desvirtuado: pub_sat("desvirtu"),
@@ -197,7 +225,10 @@ impl Columnas {
 
 /// Descarga un archivo (el SAT lo sirve desde un blob público).
 pub async fn descargar(url: &str) -> Result<Vec<u8>, ListaError> {
-    let c = reqwest::Client::builder().user_agent("Mozilla/5.0 descarga-sat").timeout(std::time::Duration::from_secs(180)).build()?;
+    let c = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 descarga-sat")
+        .timeout(std::time::Duration::from_secs(180))
+        .build()?;
     let b = c.get(url).send().await?.error_for_status()?.bytes().await?;
     if b.is_empty() {
         return Err(ListaError::Formato("archivo vacío".into()));
@@ -216,21 +247,40 @@ pub struct Actualizacion {
 }
 
 /// Reemplaza el contenido de una lista (en una transacción) si el archivo cambió.
-pub async fn actualizar(pool: &MySqlPool, lista: Lista, bytes: &[u8]) -> Result<Actualizacion, ListaError> {
+pub async fn actualizar(
+    pool: &MySqlPool,
+    lista: Lista,
+    bytes: &[u8],
+) -> Result<Actualizacion, ListaError> {
     let hash = hex::encode(Sha256::digest(bytes));
-    let previo: Option<(String, i32, Option<String>)> =
-        sqlx::query_as("SELECT sha256, registros, fecha_corte FROM listas_actualizaciones WHERE lista = ?").bind(lista.codigo()).fetch_optional(pool).await?;
+    let previo: Option<(String, i32, Option<String>)> = sqlx::query_as(
+        "SELECT sha256, registros, fecha_corte FROM listas_actualizaciones WHERE lista = ?",
+    )
+    .bind(lista.codigo())
+    .fetch_optional(pool)
+    .await?;
     if let Some((h, n, corte)) = &previo {
         if *h == hash {
-            return Ok(Actualizacion { lista: lista.codigo(), registros: *n as usize, cambiado: false, fecha_corte: corte.clone(), descartadas: 0 });
+            return Ok(Actualizacion {
+                lista: lista.codigo(),
+                registros: *n as usize,
+                cambiado: false,
+                fecha_corte: corte.clone(),
+                descartadas: 0,
+            });
         }
     }
     let p = parsear(&decodificar(bytes))?;
     if p.entradas.is_empty() {
-        return Err(ListaError::Formato("el archivo no trae registros; se conserva la lista anterior".into()));
+        return Err(ListaError::Formato(
+            "el archivo no trae registros; se conserva la lista anterior".into(),
+        ));
     }
     let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM listas_negras WHERE lista = ?").bind(lista.codigo()).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM listas_negras WHERE lista = ?")
+        .bind(lista.codigo())
+        .execute(&mut *tx)
+        .await?;
     for chunk in p.entradas.chunks(BATCH) {
         let ph = vec!["(?,?,?,?,?,?,?,?,?,?)"; chunk.len()].join(",");
         let sql = format!(
@@ -266,12 +316,24 @@ pub async fn actualizar(pool: &MySqlPool, lista: Lista, bytes: &[u8]) -> Result<
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Actualizacion { lista: lista.codigo(), registros: p.entradas.len(), cambiado: true, fecha_corte: p.fecha_corte, descartadas: p.descartadas.len() })
+    Ok(Actualizacion {
+        lista: lista.codigo(),
+        registros: p.entradas.len(),
+        cambiado: true,
+        fecha_corte: p.fecha_corte,
+        descartadas: p.descartadas.len(),
+    })
 }
 
 /// Descarga y actualiza una lista desde `url` (por defecto la oficial).
-pub async fn descargar_y_actualizar(pool: &MySqlPool, lista: Lista, url: Option<&str>) -> Result<Actualizacion, ListaError> {
-    let url = url.map(str::to_string).unwrap_or_else(|| lista.url_oficial());
+pub async fn descargar_y_actualizar(
+    pool: &MySqlPool,
+    lista: Lista,
+    url: Option<&str>,
+) -> Result<Actualizacion, ListaError> {
+    let url = url
+        .map(str::to_string)
+        .unwrap_or_else(|| lista.url_oficial());
     let b = descargar(&url).await?;
     actualizar(pool, lista, &b).await
 }
@@ -289,7 +351,10 @@ pub async fn estado(pool: &MySqlPool) -> Result<Tabla, EngineError> {
 /// `alerta`: Alta = definitivo; Media = presunto / no localizado / 69-B Bis; Sin efecto = desvirtuado o sentencia favorable.
 /// Se cruza con el episodio vigente (el más reciente) de cada RFC; `episodios` indica si hay historial.
 /// `emitido_desde_publicacion` compara la fecha de emisión con la primera publicación (orientativo).
-pub async fn emisores_en_listas(pool: &MySqlPool, contribuyente_id: Option<i64>) -> Result<Tabla, EngineError> {
+pub async fn emisores_en_listas(
+    pool: &MySqlPool,
+    contribuyente_id: Option<i64>,
+) -> Result<Tabla, EngineError> {
     let q = sqlx::query(
         "SELECT x.uuid, DATE_FORMAT(x.d_fecha_emision,'%Y-%m-%d') AS fecha_emision, x.s_rfc_emisor AS rfc_emisor, \
          COALESCE(x.s_nombre_emisor,'') AS emisor, l.lista, COALESCE(l.situacion,'') AS situacion, \
@@ -325,7 +390,10 @@ No,RFC,Nombre del Contribuyente,Situación del contribuyente,Número de oficio p
     #[test]
     fn parsea_69b_con_encabezados_informativos() {
         let p = parsear(L69B).expect("parsea");
-        assert_eq!(p.fecha_corte.as_deref(), Some("Información actualizada al 30 de noviembre de 2026"));
+        assert_eq!(
+            p.fecha_corte.as_deref(),
+            Some("Información actualizada al 30 de noviembre de 2026")
+        );
         assert_eq!(p.entradas.len(), 3);
         assert_eq!(p.descartadas.len(), 1, "el RFC corto se descarta");
         let a = &p.entradas[0];
@@ -345,7 +413,10 @@ No,RFC,Nombre del Contribuyente,Situación del contribuyente,Número de oficio p
 316,OTR160118CG9,OTRO,Presunto,01/01/2020\n";
         let p = parsear(t).expect("parsea");
         assert_eq!(p.entradas.len(), 3);
-        assert!(p.entradas[0].vigente && p.entradas[0].episodio == 2, "el definitivo de 2026 es el vigente");
+        assert!(
+            p.entradas[0].vigente && p.entradas[0].episodio == 2,
+            "el definitivo de 2026 es el vigente"
+        );
         assert!(!p.entradas[1].vigente && p.entradas[1].episodio == 1);
         assert!(p.entradas[2].vigente && p.entradas[2].episodio == 1);
     }
@@ -355,15 +426,25 @@ No,RFC,Nombre del Contribuyente,Situación del contribuyente,Número de oficio p
         let t = "RFC,RAZON SOCIAL,TIPO PERSONA,SUPUESTO,FECHA DE PRIMERA PUBLICACION,ENTIDAD FEDERATIVA\nDMC990622AG8,2 M CONSTRUCTORA SA DE CV,M,NO LOCALIZADOS,01/01/2014,DURANGO\n";
         let p = parsear(t).expect("parsea");
         assert_eq!(p.entradas[0].situacion, "NO LOCALIZADOS");
-        assert_eq!(p.entradas[0].f_publicacion, NaiveDate::from_ymd_opt(2014, 1, 1));
+        assert_eq!(
+            p.entradas[0].f_publicacion,
+            NaiveDate::from_ymd_opt(2014, 1, 1)
+        );
     }
 
     #[test]
     fn parsea_69b_bis_con_columnas_en_singular() {
         let t = "Información actualizada al 09 de octubre de 2026,,,,,\nListado,,,,,\nNo.,RFC,Nombre del Contribuyente,Situación del contribuyente,Publicación página SAT definitivo,Publicación página SAT sentencia favorable\n1,OAN151230HWA,OPERADORA,Sentencia Favorable,25/01/2024,\n";
         let p = parsear(t).expect("parsea");
-        assert_eq!(p.entradas[0].f_definitivo, NaiveDate::from_ymd_opt(2024, 1, 25));
-        assert_eq!(p.entradas[0].f_publicacion, NaiveDate::from_ymd_opt(2024, 1, 25), "sin presunto, usa la del definitivo");
+        assert_eq!(
+            p.entradas[0].f_definitivo,
+            NaiveDate::from_ymd_opt(2024, 1, 25)
+        );
+        assert_eq!(
+            p.entradas[0].f_publicacion,
+            NaiveDate::from_ymd_opt(2024, 1, 25),
+            "sin presunto, usa la del definitivo"
+        );
     }
 
     #[test]
@@ -376,7 +457,10 @@ No,RFC,Nombre del Contribuyente,Situación del contribuyente,Número de oficio p
 
     #[test]
     fn sin_encabezado_rfc_es_error() {
-        assert!(matches!(parsear("a,b,c\n1,2,3\n"), Err(ListaError::Formato(_))));
+        assert!(matches!(
+            parsear("a,b,c\n1,2,3\n"),
+            Err(ListaError::Formato(_))
+        ));
     }
 
     #[test]

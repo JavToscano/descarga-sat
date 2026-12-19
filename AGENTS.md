@@ -12,8 +12,9 @@ sin que lo pida el usuario.
 - **Credenciales.** La CIEC nunca se guardan en disco ni en logs; viven en memoria
   durante la sesión. No las pidas por chat, no las escribas en código, fixtures ni trazas.
 - **Captcha manual.** El captcha del portal lo resuelve la persona. No se automatiza ni se evade.
-- **Portal del SAT.** Una sola sesión a la vez, con pausas entre peticiones. No aumentes el paralelismo sin
-  probarlo contra el SAT real.
+- **Portal del SAT.** Una sola sesión a la vez. Los XML se piden con hasta 250 descargas simultáneas (como el
+  programa original) y los PDF van en una segunda pasada, después de todos los XML y los metadatos. Si el SAT
+  empieza a rechazar o a cortar la sesión, baja `Opciones.paralelo` antes de tocar otra cosa.
 - **No versionar** material de ingeniería inversa del programa original ni datos reales de contribuyentes
   (RFC, XML, PDF, trazas). Ver `.gitignore`.
 - **Cada push debe pasar las pruebas.** No hay CI por push: lo garantiza el hook `.githooks/pre-push`

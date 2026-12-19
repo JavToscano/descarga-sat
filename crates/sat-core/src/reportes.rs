@@ -30,9 +30,15 @@ impl Tabla {
     }
 }
 
-pub(crate) async fn tabla(q: sqlx::query::Query<'_, sqlx::MySql, sqlx::mysql::MySqlArguments>, pool: &MySqlPool) -> Result<Tabla, EngineError> {
+pub(crate) async fn tabla(
+    q: sqlx::query::Query<'_, sqlx::MySql, sqlx::mysql::MySqlArguments>,
+    pool: &MySqlPool,
+) -> Result<Tabla, EngineError> {
     let rows = q.fetch_all(pool).await?;
-    let headers = rows.first().map(|r| r.columns().iter().map(|c| c.name().to_string()).collect()).unwrap_or_default();
+    let headers = rows
+        .first()
+        .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
+        .unwrap_or_default();
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
         let mut line = Vec::with_capacity(r.len());
@@ -88,7 +94,10 @@ pub async fn paquetes(pool: &MySqlPool, solicitud_id: i64) -> Result<Tabla, Engi
 }
 
 /// Paquetes descargados que aún no se importan (o que quedaron con error).
-pub async fn no_importados(pool: &MySqlPool, contribuyente_id: Option<i64>) -> Result<Tabla, EngineError> {
+pub async fn no_importados(
+    pool: &MySqlPool,
+    contribuyente_id: Option<i64>,
+) -> Result<Tabla, EngineError> {
     let q = sqlx::query(
         "SELECT CAST(p.id AS CHAR) AS paquete_id, s.rfc_solicitante AS rfc, s.id_sat, p.s_paquete AS paquete, \
          p.s_ruta_descarga AS ruta, p.s_mensaje AS mensaje \
@@ -148,7 +157,10 @@ mod tests {
     fn csv_escapes_and_has_bom() {
         let t = Tabla {
             headers: vec!["a".into(), "b".into()],
-            rows: vec![vec!["x,y".into(), "di\"jo".into()], vec!["línea\nnueva".into(), "ñ".into()]],
+            rows: vec![
+                vec!["x,y".into(), "di\"jo".into()],
+                vec!["línea\nnueva".into(), "ñ".into()],
+            ],
         };
         let c = t.to_csv();
         assert!(c.starts_with('\u{feff}'));

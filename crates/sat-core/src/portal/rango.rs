@@ -53,8 +53,14 @@ fn mitad(r: Rango) -> Option<Vec<Rango>> {
         corte = r.ini + Duration::seconds(total / 2);
     }
     Some(vec![
-        Rango { ini: r.ini, fin: corte - Duration::seconds(1) },
-        Rango { ini: corte, fin: r.fin },
+        Rango {
+            ini: r.ini,
+            fin: corte - Duration::seconds(1),
+        },
+        Rango {
+            ini: corte,
+            fin: r.fin,
+        },
     ])
 }
 
@@ -83,7 +89,10 @@ mod tests {
     use chrono::NaiveDate;
 
     fn dt(y: i32, m: u32, d: u32, h: u32, mi: u32, s: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, mi, s).unwrap()
+        NaiveDate::from_ymd_opt(y, m, d)
+            .unwrap()
+            .and_hms_opt(h, mi, s)
+            .unwrap()
     }
 
     #[test]
@@ -97,17 +106,29 @@ mod tests {
 
     #[test]
     fn mes_se_parte_en_dias_y_luego_en_mitades() {
-        let mes = Rango { ini: dt(2025, 1, 1, 0, 0, 0), fin: dt(2025, 1, 31, 23, 59, 59) };
+        let mes = Rango {
+            ini: dt(2025, 1, 1, 0, 0, 0),
+            fin: dt(2025, 1, 31, 23, 59, 59),
+        };
         let dias = partir(mes).unwrap();
         assert_eq!(dias.len(), 31);
         let mit = partir(dias[0]).unwrap();
-        assert_eq!(mit[0], Rango { ini: dt(2025, 1, 1, 0, 0, 0), fin: dt(2025, 1, 1, 11, 59, 59) });
+        assert_eq!(
+            mit[0],
+            Rango {
+                ini: dt(2025, 1, 1, 0, 0, 0),
+                fin: dt(2025, 1, 1, 11, 59, 59)
+            }
+        );
         assert_eq!(mit[1].ini, dt(2025, 1, 1, 12, 0, 0));
     }
 
     #[test]
     fn baja_hasta_un_segundo_sin_perder_ni_solapar() {
-        let mut pend = vec![Rango { ini: dt(2025, 1, 1, 0, 0, 0), fin: dt(2025, 1, 1, 23, 59, 59) }];
+        let mut pend = vec![Rango {
+            ini: dt(2025, 1, 1, 0, 0, 0),
+            fin: dt(2025, 1, 1, 23, 59, 59),
+        }];
         let mut hojas = vec![];
         while let Some(r) = pend.pop() {
             match partir(r) {
@@ -120,6 +141,10 @@ mod tests {
         for w in hojas.windows(2) {
             assert_eq!(w[0].fin + Duration::seconds(1), w[1].ini);
         }
-        assert!(partir(Rango { ini: dt(2025, 1, 1, 0, 0, 0), fin: dt(2025, 1, 1, 0, 0, 0) }).is_none());
+        assert!(partir(Rango {
+            ini: dt(2025, 1, 1, 0, 0, 0),
+            fin: dt(2025, 1, 1, 0, 0, 0)
+        })
+        .is_none());
     }
 }

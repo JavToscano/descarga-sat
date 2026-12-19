@@ -23,8 +23,12 @@ pub struct ImportReport {
 }
 
 /// Lee y parsea todos los XML del zip (bloqueante). Si una entrada está cifrada se usa `password`.
-pub fn leer_zip(path: &Path, password: Option<&str>) -> Result<(Vec<CfdiRow>, ImportReport), ImportError> {
-    let mut ar = zip::ZipArchive::new(std::fs::File::open(path)?).map_err(|e| ImportError::Zip(e.to_string()))?;
+pub fn leer_zip(
+    path: &Path,
+    password: Option<&str>,
+) -> Result<(Vec<CfdiRow>, ImportReport), ImportError> {
+    let mut ar = zip::ZipArchive::new(std::fs::File::open(path)?)
+        .map_err(|e| ImportError::Zip(e.to_string()))?;
     let mut rows = Vec::new();
     let mut rep = ImportReport::default();
     for i in 0..ar.len() {
@@ -43,13 +47,19 @@ pub fn leer_zip(path: &Path, password: Option<&str>) -> Result<(Vec<CfdiRow>, Im
                 Some(pw) => ar
                     .by_index_decrypt(i, pw.as_bytes())
                     .map_err(|e| e.to_string())
-                    .and_then(|mut f| f.read_to_end(&mut buf).map(|_| ()).map_err(|e| e.to_string())),
+                    .and_then(|mut f| {
+                        f.read_to_end(&mut buf)
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                    }),
                 None => Err("entrada cifrada y sin contraseña".into()),
             }
         } else {
-            ar.by_index(i)
-                .map_err(|e| e.to_string())
-                .and_then(|mut f| f.read_to_end(&mut buf).map(|_| ()).map_err(|e| e.to_string()))
+            ar.by_index(i).map_err(|e| e.to_string()).and_then(|mut f| {
+                f.read_to_end(&mut buf)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
         };
         if let Err(e) = read {
             rep.errores.push((name, e));
@@ -64,7 +74,11 @@ pub fn leer_zip(path: &Path, password: Option<&str>) -> Result<(Vec<CfdiRow>, Im
 }
 
 /// Upsert idempotente por UUID, en lotes. Devuelve filas procesadas.
-pub async fn upsert(pool: &MySqlPool, rows: &[CfdiRow], contribuyente_id: Option<i64>) -> Result<usize, EngineError> {
+pub async fn upsert(
+    pool: &MySqlPool,
+    rows: &[CfdiRow],
+    contribuyente_id: Option<i64>,
+) -> Result<usize, EngineError> {
     for chunk in rows.chunks(BATCH) {
         let ph = vec!["(?,?,?,?,?,?,?,?,?,?,?,?,1)"; chunk.len()].join(",");
         let sql = format!(

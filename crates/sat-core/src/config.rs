@@ -58,7 +58,9 @@ impl AppDirs {
         }
         let pd = ProjectDirs::from("", "", "descarga-sat")
             .ok_or_else(|| ConfigError::Invalid("sin directorio de datos".into()))?;
-        Ok(Self { root: pd.data_dir().to_path_buf() })
+        Ok(Self {
+            root: pd.data_dir().to_path_buf(),
+        })
     }
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
@@ -77,7 +79,10 @@ mod tests {
 
     #[test]
     fn defaults_and_override() {
-        let c = Config::from_toml("mysql_dsn = \"mysql://x@h/d\"\n# claves viejas se ignoran\npoll_interval_secs = 60").unwrap_or_default();
+        let c = Config::from_toml(
+            "mysql_dsn = \"mysql://x@h/d\"\n# claves viejas se ignoran\npoll_interval_secs = 60",
+        )
+        .unwrap_or_default();
         assert_eq!(c.mysql_dsn, "mysql://x@h/d");
     }
 

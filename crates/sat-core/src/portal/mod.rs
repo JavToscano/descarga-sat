@@ -4,4 +4,6 @@ pub mod html;
 pub mod rango;
 pub mod sync;
 
-pub use client::{CaptchaResolver, PortalClient, PortalError, PortalUrls, ResultadoConsulta, TipoPortal};
+pub use client::{
+    CaptchaResolver, PortalClient, PortalError, PortalUrls, ResultadoConsulta, TipoPortal,
+};

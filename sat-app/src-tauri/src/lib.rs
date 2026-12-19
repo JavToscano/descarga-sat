@@ -15,13 +15,29 @@ pub fn run() {
     };
     // Registro en archivo (una carpeta de logs con 30 días) + pánicos al mismo archivo.
     let logs = shared.dirs.logs();
-    let _guard = sat_core::logging::init(std::fs::create_dir_all(&logs).ok().map(|_| logs.as_path()), false);
+    let _guard = sat_core::logging::init(
+        std::fs::create_dir_all(&logs).ok().map(|_| logs.as_path()),
+        false,
+    );
     std::panic::set_hook(Box::new(|i| tracing::error!("PÁNICO: {i}")));
     {
-        let dsn = shared.inner.try_lock().map(|g| g.cfg.mysql_dsn.clone()).unwrap_or_default();
+        let dsn = shared
+            .inner
+            .try_lock()
+            .map(|g| g.cfg.mysql_dsn.clone())
+            .unwrap_or_default();
         // Sin credenciales: solo host y base.
-        let seguro = dsn.rsplit_once('@').map(|(_, r)| r.to_string()).unwrap_or(dsn);
-        tracing::info!("app iniciada: v{} {} {} · MySQL {seguro} · logs {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH, logs.display());
+        let seguro = dsn
+            .rsplit_once('@')
+            .map(|(_, r)| r.to_string())
+            .unwrap_or(dsn);
+        tracing::info!(
+            "app iniciada: v{} {} {} · MySQL {seguro} · logs {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            logs.display()
+        );
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

@@ -9,7 +9,10 @@ use zip::{AesMode, ZipArchive, ZipWriter};
 /// concatenados + suma de los bytes ASCII del RFC.
 pub fn password_from_rfc(rfc: &str) -> String {
     let chars: Vec<char> = rfc.chars().collect();
-    let head: String = [0usize, 2, 4, 6, 8, 10].iter().filter_map(|&i| chars.get(i)).collect();
+    let head: String = [0usize, 2, 4, 6, 8, 10]
+        .iter()
+        .filter_map(|&i| chars.get(i))
+        .collect();
     let sum: u32 = rfc.bytes().map(u32::from).sum();
     format!("{head}{sum}")
 }
@@ -65,7 +68,13 @@ mod tests {
         // AAA010101AAA → "AA111A" + (6*65 + 3*48 + 3*49 = 681)
         assert_eq!(password_from_rfc("AAA010101AAA"), "AA111A681");
         // persona física (13): índices 0,2,4,6,8,10 de "XAXX010101000"
-        assert_eq!(password_from_rfc("XAXX010101000"), format!("XX0000{}", "XAXX010101000".bytes().map(u32::from).sum::<u32>()));
+        assert_eq!(
+            password_from_rfc("XAXX010101000"),
+            format!(
+                "XX0000{}",
+                "XAXX010101000".bytes().map(u32::from).sum::<u32>()
+            )
+        );
     }
 
     #[test]
@@ -74,9 +83,11 @@ mod tests {
         let src = dir.path().join("a.zip");
         {
             let mut w = ZipWriter::new(std::fs::File::create(&src).unwrap());
-            w.start_file("uno.xml", SimpleFileOptions::default()).unwrap();
+            w.start_file("uno.xml", SimpleFileOptions::default())
+                .unwrap();
             w.write_all(b"<a/>").unwrap();
-            w.start_file("dos.xml", SimpleFileOptions::default()).unwrap();
+            w.start_file("dos.xml", SimpleFileOptions::default())
+                .unwrap();
             w.write_all(b"<b/>").unwrap();
             w.finish().unwrap();
         }
@@ -86,7 +97,10 @@ mod tests {
         let mut ar = ZipArchive::new(std::fs::File::open(&dst).unwrap()).unwrap();
         assert!(ar.by_index(0).is_err(), "sin password no abre");
         let mut s = String::new();
-        ar.by_index_decrypt(0, pw.as_bytes()).unwrap().read_to_string(&mut s).unwrap();
+        ar.by_index_decrypt(0, pw.as_bytes())
+            .unwrap()
+            .read_to_string(&mut s)
+            .unwrap();
         assert_eq!(s, "<a/>");
         assert_eq!(count_entries(&src).unwrap(), 2);
     }

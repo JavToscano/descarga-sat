@@ -28,9 +28,13 @@ pub struct MetaRow {
 
 fn fecha(s: &str) -> Option<NaiveDateTime> {
     let s = s.trim();
-    ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d/%m/%Y %H:%M:%S"]
-        .iter()
-        .find_map(|f| NaiveDateTime::parse_from_str(s.get(..19).unwrap_or(s), f).ok())
+    [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%d/%m/%Y %H:%M:%S",
+    ]
+    .iter()
+    .find_map(|f| NaiveDateTime::parse_from_str(s.get(..19).unwrap_or(s), f).ok())
 }
 
 /// Parsea el contenido de un archivo de metadatos. Devuelve filas y errores `(línea, motivo)`.
@@ -39,9 +43,14 @@ pub fn parse_meta(text: &str) -> (Vec<MetaRow>, Vec<(usize, String)>) {
     let mut lines = text.lines().enumerate();
     let mut rows = vec![];
     let mut errs = vec![];
-    let Some((_, header)) = lines.next() else { return (rows, errs) };
-    let idx: HashMap<String, usize> =
-        header.split('~').enumerate().map(|(i, h)| (h.trim().to_lowercase(), i)).collect();
+    let Some((_, header)) = lines.next() else {
+        return (rows, errs);
+    };
+    let idx: HashMap<String, usize> = header
+        .split('~')
+        .enumerate()
+        .map(|(i, h)| (h.trim().to_lowercase(), i))
+        .collect();
     if !idx.contains_key("uuid") {
         errs.push((1, "encabezado sin columna Uuid".into()));
         return (rows, errs);
@@ -51,7 +60,12 @@ pub fn parse_meta(text: &str) -> (Vec<MetaRow>, Vec<(usize, String)>) {
             continue;
         }
         let f: Vec<&str> = line.split('~').collect();
-        let get = |k: &str| idx.get(k).and_then(|&i| f.get(i)).map(|s| s.trim()).filter(|s| !s.is_empty());
+        let get = |k: &str| {
+            idx.get(k)
+                .and_then(|&i| f.get(i))
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+        };
         let Some(uuid) = get("uuid") else {
             errs.push((n + 1, "sin UUID".into()));
             continue;
@@ -89,10 +103,13 @@ pub fn parse_meta(text: &str) -> (Vec<MetaRow>, Vec<(usize, String)>) {
 pub type LecturaMeta = (Vec<MetaRow>, Vec<(String, String)>, usize);
 
 pub fn leer_zip_meta(path: &Path) -> Result<LecturaMeta, ImportError> {
-    let mut ar = zip::ZipArchive::new(std::fs::File::open(path)?).map_err(|e| ImportError::Zip(e.to_string()))?;
+    let mut ar = zip::ZipArchive::new(std::fs::File::open(path)?)
+        .map_err(|e| ImportError::Zip(e.to_string()))?;
     let (mut rows, mut errs, mut files) = (vec![], vec![], 0);
     for i in 0..ar.len() {
-        let mut f = ar.by_index(i).map_err(|e| ImportError::Zip(e.to_string()))?;
+        let mut f = ar
+            .by_index(i)
+            .map_err(|e| ImportError::Zip(e.to_string()))?;
         let name = f.name().to_string();
         let l = name.to_lowercase();
         if f.is_dir() || !(l.ends_with(".txt") || l.ends_with(".csv")) {
@@ -164,8 +181,16 @@ pub async fn importar_meta(
         );
         let mut q = sqlx::query(&sql);
         for r in chunk {
-            let (y, m) = r.fecha_emision.map(|d| (d.year() as i16, d.month() as i8)).unwrap_or((0, 0));
-            q = q.bind(solicitud_id).bind(&r.uuid).bind(y).bind(m).bind(&ruta);
+            let (y, m) = r
+                .fecha_emision
+                .map(|d| (d.year() as i16, d.month() as i8))
+                .unwrap_or((0, 0));
+            q = q
+                .bind(solicitud_id)
+                .bind(&r.uuid)
+                .bind(y)
+                .bind(m)
+                .bind(&ruta);
         }
         q.execute(pool).await?;
     }

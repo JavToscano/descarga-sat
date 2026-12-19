@@ -37,13 +37,23 @@ pub struct Opciones {
 
 impl Opciones {
     fn cancelado(&self) -> bool {
-        self.cancelar.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+        self.cancelar
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
     }
 }
 
 impl Default for Opciones {
     fn default() -> Self {
-        Self { espera_recuperar: Duration::from_secs(10), intentos_recuperar: 30, pausa: Duration::from_millis(500), pausa_xml: Duration::from_millis(100), paralelo: 4, con_pdf: false, cancelar: None }
+        Self {
+            espera_recuperar: Duration::from_secs(10),
+            intentos_recuperar: 30,
+            pausa: Duration::from_millis(500),
+            pausa_xml: Duration::from_millis(100),
+            paralelo: 250,
+            con_pdf: false,
+            cancelar: None,
+        }
     }
 }
 
@@ -57,7 +67,11 @@ fn nombre(t: TipoPortal) -> &'static str {
 /// Un mes calendario entero, de las 00:00:00 del día 1 a las 23:59:59 del último día.
 fn es_mes_completo(r: Rango) -> bool {
     use chrono::{Datelike, Timelike};
-    let (a, m) = if r.ini.month() == 12 { (r.ini.year() + 1, 1) } else { (r.ini.year(), r.ini.month() + 1) };
+    let (a, m) = if r.ini.month() == 12 {
+        (r.ini.year() + 1, 1)
+    } else {
+        (r.ini.year(), r.ini.month() + 1)
+    };
     let ult = chrono::NaiveDate::from_ymd_opt(a, m, 1).and_then(|d| d.pred_opt());
     r.ini.day() == 1
         && r.ini.time().num_seconds_from_midnight() == 0
@@ -93,12 +107,29 @@ pub async fn descargar_meta(
             }
             res.consultas += 1;
             let cm = c.consultar_meta(t, r).await?;
-            tracing::info!("portal: metadatos {} {} → {}: {}", nombre(t), r.ini, r.fin, match &cm { ResultadoConsulta::Vacio => "sin datos", ResultadoConsulta::Tope500 => "tope de 500, se parte", ResultadoConsulta::Descarga(_) => "descarga lista" });
+            tracing::info!(
+                "portal: metadatos {} {} → {}: {}",
+                nombre(t),
+                r.ini,
+                r.fin,
+                match &cm {
+                    ResultadoConsulta::Vacio => "sin datos",
+                    ResultadoConsulta::Tope500 => "tope de 500, se parte",
+                    ResultadoConsulta::Descarga(_) => "descarga lista",
+                }
+            );
             match cm {
                 ResultadoConsulta::Vacio => res.vacias += 1,
                 ResultadoConsulta::Descarga(g) => {
                     // Tramos de un día o más: solo fechas. Los más cortos (partidos por el tope de 500) llevan hora.
-                    let (i, f) = if r.segundos() >= 86_400 { (r.ini.format("%Y-%m-%d"), r.fin.format("%Y-%m-%d")) } else { (r.ini.format("%Y-%m-%d %H:%M"), r.fin.format("%Y-%m-%d %H:%M")) };
+                    let (i, f) = if r.segundos() >= 86_400 {
+                        (r.ini.format("%Y-%m-%d"), r.fin.format("%Y-%m-%d"))
+                    } else {
+                        (
+                            r.ini.format("%Y-%m-%d %H:%M"),
+                            r.fin.format("%Y-%m-%d %H:%M"),
+                        )
+                    };
                     progreso(format!("{} {} → {}: metadatos listos", nombre(t), i, f));
                     guids.push((t, g));
                 }
@@ -118,7 +149,10 @@ pub async fn descargar_meta(
             res.descargas_pendientes.push(g);
             continue;
         }
-        match c.recuperar(&g, op.espera_recuperar, op.intentos_recuperar).await? {
+        match c
+            .recuperar(&g, op.espera_recuperar, op.intentos_recuperar)
+            .await?
+        {
             Some(b) => {
                 let p = out.join(format!("portal_{}_{g}.zip", nombre(t)));
                 tokio::fs::write(&p, b).await?;
@@ -174,7 +208,12 @@ pub async fn importar_resultado(
         .await?
         .last_insert_id() as i64;
         let rep = importar_meta(pool, ruta, sid, Some(contribuyente_id)).await?;
-        tracing::info!("portal: metadatos {} importados ({} cancelados, {} con error)", rep.importados, rep.cancelados, rep.errores.len());
+        tracing::info!(
+            "portal: metadatos {} importados ({} cancelados, {} con error)",
+            rep.importados,
+            rep.cancelados,
+            rep.errores.len()
+        );
         for (donde, m) in rep.errores.iter().take(50) {
             tracing::warn!("portal: metadatos {donde}: {m}");
         }
@@ -188,7 +227,11 @@ pub async fn importar_resultado(
         .bind(ruta.to_string_lossy().as_ref())
         .execute(pool)
         .await?;
-        sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?").bind(rep.importados as i32).bind(sid).execute(pool).await?;
+        sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?")
+            .bind(rep.importados as i32)
+            .bind(sid)
+            .execute(pool)
+            .await?;
         total += rep.importados;
     }
     Ok(total)
@@ -205,8 +248,8 @@ pub struct ResumenXml {
     pub vacias: u32,
     pub ya_existian: u32,
     /// PDF bajados / que fallaron (solo si se pidieron).
-    pub pdfs: u32,
-    pub pdfs_fallidos: u32,
+    /// PDF por bajar (`dir/<uuid>.pdf`): se bajan DESPUÉS de todos los XML con [`descargar_pdfs`].
+    pub pendientes_pdf: Vec<(TipoPortal, super::html::FilaCfdi, PathBuf)>,
     pub sin_resolver: Vec<Rango>,
     pub fallidos: Vec<String>,
     /// El SAT dijo «Ya no puedes descargar más documentos»: se reanuda otro día (lo ya bajado no se repite).
@@ -245,7 +288,17 @@ pub async fn descargar_xml(
             }
             res.consultas += 1;
             let cx = c.consultar_xml(t, r).await?;
-            tracing::info!("portal: XML {} {} → {}: {}", nombre(t), r.ini, r.fin, match &cx { ConsultaXml::Vacio => "sin datos".to_string(), ConsultaXml::Tope500 => "tope de 500, se parte".to_string(), ConsultaXml::Filas(f) => format!("{} comprobantes", f.len()) });
+            tracing::info!(
+                "portal: XML {} {} → {}: {}",
+                nombre(t),
+                r.ini,
+                r.fin,
+                match &cx {
+                    ConsultaXml::Vacio => "sin datos".to_string(),
+                    ConsultaXml::Tope500 => "tope de 500, se parte".to_string(),
+                    ConsultaXml::Filas(f) => format!("{} comprobantes", f.len()),
+                }
+            );
             match cx {
                 ConsultaXml::Vacio => res.vacias += 1,
                 ConsultaXml::Tope500 => match partir(r) {
@@ -257,8 +310,28 @@ pub async fn descargar_xml(
                 },
                 ConsultaXml::Filas(filas) => {
                     // Tramos de un día o más: solo fechas. Los más cortos (partidos por el tope de 500) llevan hora.
-                    let fmt = if r.segundos() >= 86_400 { "%Y-%m-%d" } else { "%Y-%m-%d %H:%M" };
-                    progreso(format!("{} {} → {}: {} comprobantes con XML", nombre(t), r.ini.format(fmt), r.fin.format(fmt), filas.len()));
+                    let fmt = if r.segundos() >= 86_400 {
+                        "%Y-%m-%d"
+                    } else {
+                        "%Y-%m-%d %H:%M"
+                    };
+                    progreso(format!(
+                        "{} {} → {}: {} comprobantes con XML",
+                        nombre(t),
+                        r.ini.format(fmt),
+                        r.fin.format(fmt),
+                        filas.len()
+                    ));
+                    if op.con_pdf {
+                        res.pendientes_pdf.extend(
+                            filas
+                                .iter()
+                                .filter(|f| {
+                                    f.pdf.is_some() && !dir.join(format!("{}.pdf", f.uuid)).exists()
+                                })
+                                .map(|f| (t, f.clone(), dir.clone())),
+                        );
+                    }
                     let total = filas.len();
                     let hechos = std::sync::atomic::AtomicUsize::new(0);
                     let parar = std::sync::atomic::AtomicBool::new(false);
@@ -266,12 +339,15 @@ pub async fn descargar_xml(
                     let (mut seguidos, mut ultimo) = (0usize, String::new());
                     let mut bloqueo = None;
                     for grupo in filas.chunks(op.paralelo.max(1)) {
-                        let futs: Vec<_> = grupo.iter().map(|f| bajar_uno(c, t, f, &dir, op, &hechos, &parar, total, progreso)).collect();
+                        let futs: Vec<_> = grupo
+                            .iter()
+                            .map(|f| bajar_uno(c, f, &dir, op, &hechos, &parar, total, progreso))
+                            .collect();
                         let rs = futures_util::future::join_all(futs).await;
                         // Varios fallos seguidos = el SAT ya no entrega XML (sesión caída, bloqueo…): no seguir insistiendo.
                         if rs.iter().all(|r| matches!(r, Bajada::Fallo(..))) {
                             seguidos += rs.len();
-                            if let Some(Bajada::Fallo(_, m, _)) = rs.last() {
+                            if let Some(Bajada::Fallo(_, m)) = rs.last() {
                                 ultimo = m.clone();
                             }
                         } else {
@@ -291,50 +367,50 @@ pub async fn descargar_xml(
                     }
                     let mut grave = None;
                     for r in resultados {
-                        let pdf = match r {
-                            Bajada::Existe(u, ruta, pdf) => {
+                        match r {
+                            Bajada::Existe(u, ruta) => {
                                 res.ya_existian += 1;
                                 res.xmls.push((t, u, ruta));
-                                pdf
                             }
-                            Bajada::Nueva(u, ruta, pdf) => {
+                            Bajada::Nueva(u, ruta) => {
                                 res.xmls.push((t, u, ruta));
-                                pdf
                             }
-                            Bajada::Fallo(u, _, pdf) => {
+                            Bajada::Fallo(u, _) => {
                                 res.fallidos.push(u);
-                                pdf
                             }
                             Bajada::Cuota(m) => {
                                 res.cuota_agotada = true;
                                 res.mensaje_cuota = Some(m);
-                                None
                             }
                             Bajada::Grave(e) => {
                                 grave.get_or_insert(e);
-                                None
                             }
-                            Bajada::Omitida => None,
-                        };
-                        match pdf {
-                            Some(true) => res.pdfs += 1,
-                            Some(false) => res.pdfs_fallidos += 1,
-                            None => {}
+                            Bajada::Omitida => {}
                         }
                     }
                     if let Some(e) = grave {
                         return Err(e);
                     }
                     if let Some(m) = bloqueo {
-                        tracing::error!("portal: el SAT dejó de entregar XML tras fallos seguidos: {m}");
+                        tracing::error!(
+                            "portal: el SAT dejó de entregar XML tras fallos seguidos: {m}"
+                        );
                         progreso(format!("El SAT dejó de entregar XML: {m}"));
                         res.bloqueo = Some(m);
                         return Ok(res);
                     }
-                    tracing::info!("portal: tramo terminado: {} XML en disco, {} ya existían, {} fallidos, {} PDF ({} con error)", res.xmls.len(), res.ya_existian, res.fallidos.len(), res.pdfs, res.pdfs_fallidos);
+                    tracing::info!(
+                        "portal: tramo terminado: {} XML en disco, {} ya existían, {} fallidos",
+                        res.xmls.len(),
+                        res.ya_existian,
+                        res.fallidos.len()
+                    );
                     if res.cuota_agotada {
                         tracing::warn!("portal: el SAT agotó la cuota diaria de XML");
-                        progreso(format!("El SAT indicó: {}", res.mensaje_cuota.clone().unwrap_or_default()));
+                        progreso(format!(
+                            "El SAT indicó: {}",
+                            res.mensaje_cuota.clone().unwrap_or_default()
+                        ));
                         return Ok(res);
                     }
                     if op.cancelado() {
@@ -355,26 +431,86 @@ async fn escribir_atomico(ruta: &Path, datos: &[u8]) -> std::io::Result<()> {
     tokio::fs::rename(&tmp, ruta).await
 }
 
-/// Baja `<uuid>.pdf` junto al XML si aún no existe. Un fallo aquí no detiene los XML.
-async fn bajar_pdf(c: &PortalClient, t: TipoPortal, f: &super::html::FilaCfdi, dir: &Path) -> Option<bool> {
-    let ruta = dir.join(format!("{}.pdf", f.uuid));
-    if ruta.exists() {
-        return None;
+/// Resultado de la pasada de PDF.
+#[derive(Debug, Default)]
+pub struct ResumenPdf {
+    pub bajados: u32,
+    pub fallidos: u32,
+    /// Lo que dijo el SAT si negó más descargas (se detiene al primero).
+    pub cuota: Option<String>,
+}
+
+/// Segunda pasada: baja los PDF pendientes (`<uuid>.pdf` junto al XML), en grupos de `op.paralelo`.
+/// Va después de todos los XML para que la cuota del SAT se gaste primero en lo que importa. Un fallo no detiene el resto.
+pub async fn descargar_pdfs(
+    c: &PortalClient,
+    pendientes: &[(TipoPortal, super::html::FilaCfdi, PathBuf)],
+    op: &Opciones,
+    progreso: &(dyn Fn(String) + Send + Sync),
+) -> ResumenPdf {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+    let mut res = ResumenPdf::default();
+    let total = pendientes.len();
+    if total == 0 {
+        return res;
     }
-    let token = f.pdf.as_ref()?;
-    match c.descargar_pdf(t, token).await {
-        Ok(b) => Some(escribir_atomico(&ruta, &b).await.is_ok()),
-        Err(e) => {
-            tracing::warn!("portal: PDF {} falló: {e}", f.uuid);
-            Some(false)
+    progreso(format!("PDF: {total} por descargar"));
+    let hechos = AtomicUsize::new(0);
+    let parar = AtomicBool::new(false);
+    for grupo in pendientes.chunks(op.paralelo.max(1)) {
+        let futs = grupo.iter().map(|(t, f, dir)| {
+            let (hechos, parar) = (&hechos, &parar);
+            async move {
+                if op.cancelado() || parar.load(Relaxed) {
+                    return None;
+                }
+                let ruta = dir.join(format!("{}.pdf", f.uuid));
+                let r = match (&f.pdf, ruta.exists()) {
+                    (None, _) | (_, true) => None,
+                    (Some(token), false) => match c.descargar_pdf(*t, token).await {
+                        Ok(b) => Some(Ok(escribir_atomico(&ruta, &b).await.is_ok())),
+                        Err(PortalError::CuotaAgotada(m)) => {
+                            parar.store(true, Relaxed);
+                            Some(Err(m))
+                        }
+                        Err(e) => {
+                            tracing::warn!("portal: PDF {} falló: {e}", f.uuid);
+                            Some(Ok(false))
+                        }
+                    },
+                };
+                let n = hechos.fetch_add(1, Relaxed) + 1;
+                if n.is_multiple_of(100) {
+                    progreso(format!("  {n} de {total} PDF…"));
+                }
+                tokio::time::sleep(op.pausa_xml).await;
+                r
+            }
+        });
+        for r in futures_util::future::join_all(futs).await {
+            match r {
+                Some(Ok(true)) => res.bajados += 1,
+                Some(Ok(false)) => res.fallidos += 1,
+                Some(Err(m)) => res.cuota = Some(m),
+                None => {}
+            }
+        }
+        if res.cuota.is_some() || op.cancelado() {
+            break;
         }
     }
+    tracing::info!(
+        "portal: PDF: {} bajados, {} con error, cuota: {:?}",
+        res.bajados,
+        res.fallidos,
+        res.cuota
+    );
+    res
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn bajar_uno<'a>(
     c: &'a PortalClient,
-    t: TipoPortal,
     f: &'a super::html::FilaCfdi,
     dir: &'a Path,
     op: &'a Opciones,
@@ -387,14 +523,13 @@ async fn bajar_uno<'a>(
     if op.cancelado() || parar.load(Relaxed) {
         return Bajada::Omitida;
     }
-    let pdf = if op.con_pdf { bajar_pdf(c, t, f, dir).await } else { None };
     let ruta = dir.join(format!("{}.xml", f.uuid));
     let r = if ruta.exists() {
-        Bajada::Existe(f.uuid.clone(), ruta, pdf)
+        Bajada::Existe(f.uuid.clone(), ruta)
     } else {
         match c.descargar_cfdi(&f.url).await {
             Ok(b) => match escribir_atomico(&ruta, &b).await {
-                Ok(()) => Bajada::Nueva(f.uuid.clone(), ruta, pdf),
+                Ok(()) => Bajada::Nueva(f.uuid.clone(), ruta),
                 Err(e) => Bajada::Grave(e.into()),
             },
             Err(PortalError::CuotaAgotada(m)) => {
@@ -403,7 +538,7 @@ async fn bajar_uno<'a>(
             }
             Err(PortalError::Inesperada(m)) => {
                 tracing::warn!("portal: XML {} falló: {m}", f.uuid);
-                Bajada::Fallo(f.uuid.clone(), m, pdf)
+                Bajada::Fallo(f.uuid.clone(), m)
             }
             Err(e) => Bajada::Grave(e),
         }
@@ -416,11 +551,11 @@ async fn bajar_uno<'a>(
     r
 }
 
-/// Resultado de bajar un comprobante (con el estado de su PDF: None = no se intentó, Some(ok)).
+/// Resultado de bajar el XML de un comprobante.
 enum Bajada {
-    Existe(String, PathBuf, Option<bool>),
-    Nueva(String, PathBuf, Option<bool>),
-    Fallo(String, String, Option<bool>),
+    Existe(String, PathBuf),
+    Nueva(String, PathBuf),
+    Fallo(String, String),
     Cuota(String),
     Grave(PortalError),
     Omitida,
@@ -438,23 +573,30 @@ pub async fn importar_xml(
 ) -> Result<usize, EngineError> {
     let mut total = 0;
     for t in [TipoPortal::Emitidos, TipoPortal::Recibidos] {
-        let propios: Vec<&(TipoPortal, String, PathBuf)> = xmls.iter().filter(|x| x.0 == t).collect();
+        let propios: Vec<&(TipoPortal, String, PathBuf)> =
+            xmls.iter().filter(|x| x.0 == t).collect();
         if propios.is_empty() {
             continue;
         }
         let zip_path = out.join(format!("portal_xml_{}_{}.zip", nombre(t), id_local()));
         {
             let zp = zip_path.clone();
-            let archivos: Vec<(String, PathBuf)> = propios.iter().map(|x| (format!("{}.xml", x.1), x.2.clone())).collect();
+            let archivos: Vec<(String, PathBuf)> = propios
+                .iter()
+                .map(|x| (format!("{}.xml", x.1), x.2.clone()))
+                .collect();
             tokio::task::spawn_blocking(move || -> Result<(), EngineError> {
                 use std::io::Write;
                 let mut w = zip::ZipWriter::new(std::fs::File::create(zp)?);
-                let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+                let o = zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated);
                 for (nombre, ruta) in archivos {
-                    w.start_file(nombre, o).map_err(|e| EngineError::Invalid(e.to_string()))?;
+                    w.start_file(nombre, o)
+                        .map_err(|e| EngineError::Invalid(e.to_string()))?;
                     w.write_all(&std::fs::read(ruta)?)?;
                 }
-                w.finish().map_err(|e| EngineError::Invalid(e.to_string()))?;
+                w.finish()
+                    .map_err(|e| EngineError::Invalid(e.to_string()))?;
                 Ok(())
             })
             .await
@@ -480,7 +622,12 @@ pub async fn importar_xml(
         .await?
         .last_insert_id() as i64;
         let rep = crate::import::importar_zip(pool, &zip_path, Some(contribuyente_id), rfc).await?;
-        tracing::info!("portal: importados {} CFDI de {} XML ({})", rep.importados, rep.total, nombre(t));
+        tracing::info!(
+            "portal: importados {} CFDI de {} XML ({})",
+            rep.importados,
+            rep.total,
+            nombre(t)
+        );
         for (archivo, m) in rep.errores.iter().take(50) {
             tracing::warn!("portal: no se pudo importar {archivo}: {m}");
         }
@@ -494,7 +641,11 @@ pub async fn importar_xml(
         .bind(zip_path.to_string_lossy().as_ref())
         .execute(pool)
         .await?;
-        sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?").bind(rep.importados as i32).bind(sid).execute(pool).await?;
+        sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?")
+            .bind(rep.importados as i32)
+            .bind(sid)
+            .execute(pool)
+            .await?;
         total += rep.importados;
     }
     Ok(total)
@@ -505,14 +656,29 @@ mod tests {
     use super::*;
 
     fn r(a: &str, b: &str) -> Rango {
-        Rango { ini: NaiveDateTime::parse_from_str(a, "%Y-%m-%dT%H:%M:%S").expect("ini"), fin: NaiveDateTime::parse_from_str(b, "%Y-%m-%dT%H:%M:%S").expect("fin") }
+        Rango {
+            ini: NaiveDateTime::parse_from_str(a, "%Y-%m-%dT%H:%M:%S").expect("ini"),
+            fin: NaiveDateTime::parse_from_str(b, "%Y-%m-%dT%H:%M:%S").expect("fin"),
+        }
     }
 
     #[test]
     fn mes_completo_solo_si_abarca_todo_el_mes() {
-        assert!(es_mes_completo(r("2026-02-01T00:00:00", "2026-02-28T23:59:59")));
-        assert!(es_mes_completo(r("2026-12-01T00:00:00", "2026-12-31T23:59:59")));
-        assert!(!es_mes_completo(r("2026-12-01T00:00:00", "2026-12-18T23:59:59")), "mes parcial");
-        assert!(!es_mes_completo(r("2026-12-02T00:00:00", "2026-12-31T23:59:59")), "no empieza el día 1");
+        assert!(es_mes_completo(r(
+            "2026-02-01T00:00:00",
+            "2026-02-28T23:59:59"
+        )));
+        assert!(es_mes_completo(r(
+            "2026-12-01T00:00:00",
+            "2026-12-31T23:59:59"
+        )));
+        assert!(
+            !es_mes_completo(r("2026-12-01T00:00:00", "2026-12-18T23:59:59")),
+            "mes parcial"
+        );
+        assert!(
+            !es_mes_completo(r("2026-12-02T00:00:00", "2026-12-31T23:59:59")),
+            "no empieza el día 1"
+        );
     }
 }

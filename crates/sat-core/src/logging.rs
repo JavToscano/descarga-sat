@@ -19,11 +19,20 @@ pub fn init(log_dir: Option<&Path>, verbose: bool) -> Option<WorkerGuard> {
                 .ok()?;
             let (nb, guard) = tracing_appender::non_blocking(appender);
             let file = fmt::layer().with_ansi(false).with_writer(nb);
-            tracing_subscriber::registry().with(filter).with(stderr).with(file).try_init().ok();
+            tracing_subscriber::registry()
+                .with(filter)
+                .with(stderr)
+                .with(file)
+                .try_init()
+                .ok();
             Some(guard)
         }
         None => {
-            tracing_subscriber::registry().with(filter).with(stderr).try_init().ok();
+            tracing_subscriber::registry()
+                .with(filter)
+                .with(stderr)
+                .try_init()
+                .ok();
             None
         }
     }

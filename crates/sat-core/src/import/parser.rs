@@ -25,7 +25,11 @@ fn attr(e: &BytesStart<'_>, names: &[&str]) -> Option<String> {
     for a in e.attributes().flatten() {
         let k = a.key.local_name();
         if names.iter().any(|n| k.as_ref() == n.as_bytes()) {
-            return a.unescape_value().ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            return a
+                .unescape_value()
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
         }
     }
     None
@@ -43,7 +47,10 @@ pub fn parse_cfdi(xml: &[u8]) -> Result<CfdiRow, ImportError> {
     let (mut uuid, mut root_seen) = (None, false);
     let mut buf = Vec::new();
     loop {
-        match r.read_event_into(&mut buf).map_err(|e| ImportError::Xml(e.to_string()))? {
+        match r
+            .read_event_into(&mut buf)
+            .map_err(|e| ImportError::Xml(e.to_string()))?
+        {
             Event::Start(e) | Event::Empty(e) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
                 match name.as_str() {
@@ -54,7 +61,8 @@ pub fn parse_cfdi(xml: &[u8]) -> Result<CfdiRow, ImportError> {
                         row.folio = attr(&e, &["Folio"]);
                         row.fecha_emision = dt(attr(&e, &["Fecha"]));
                         row.total = attr(&e, &["Total"]);
-                        row.tipo_comprobante = attr(&e, &["TipoDeComprobante", "tipoDeComprobante"]);
+                        row.tipo_comprobante =
+                            attr(&e, &["TipoDeComprobante", "tipoDeComprobante"]);
                     }
                     "Retenciones" if !root_seen => {
                         root_seen = true;
@@ -74,7 +82,8 @@ pub fn parse_cfdi(xml: &[u8]) -> Result<CfdiRow, ImportError> {
                     }
                     "Nacional" | "Extranjero" => {
                         row.rfc_receptor = row.rfc_receptor.take().or(attr(&e, &["RfcRecep"]));
-                        row.nombre_receptor = row.nombre_receptor.take().or(attr(&e, &["NomDenRazSocR"]));
+                        row.nombre_receptor =
+                            row.nombre_receptor.take().or(attr(&e, &["NomDenRazSocR"]));
                     }
                     "Totales" => {
                         row.total = row.total.take().or(attr(&e, &["montoTotOperacion"]));
@@ -95,7 +104,9 @@ pub fn parse_cfdi(xml: &[u8]) -> Result<CfdiRow, ImportError> {
     if !root_seen {
         return Err(ImportError::Xml("no es un CFDI ni una retención".into()));
     }
-    row.uuid = uuid.ok_or_else(|| ImportError::Xml("sin TimbreFiscalDigital/UUID".into()))?.to_uppercase();
+    row.uuid = uuid
+        .ok_or_else(|| ImportError::Xml("sin TimbreFiscalDigital/UUID".into()))?
+        .to_uppercase();
     if let Some(t) = &row.total {
         if t.parse::<f64>().is_err() {
             return Err(ImportError::Xml(format!("Total inválido: {t}")));
@@ -132,7 +143,10 @@ mod tests {
         let r = parse_cfdi(xml.as_bytes()).unwrap();
         assert_eq!(r.tipo_comprobante.as_deref(), Some("N"));
         assert_eq!(r.folio.as_deref(), Some("20421"));
-        assert_eq!(r.fecha_emision.map(|d| d.to_string()).as_deref(), Some("2026-11-01 04:15:52"));
+        assert_eq!(
+            r.fecha_emision.map(|d| d.to_string()).as_deref(),
+            Some("2026-11-01 04:15:52")
+        );
         assert_eq!(r.rfc_emisor.as_deref(), Some("ADB040402I31"));
         assert_eq!(r.nombre_emisor.as_deref(), Some("AGUILAS"));
         assert_eq!(r.rfc_receptor.as_deref(), Some("FMO8304236C5"));

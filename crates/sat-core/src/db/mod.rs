@@ -7,7 +7,10 @@ use sqlx::Row;
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 pub async fn connect(dsn: &str, max_conns: u32) -> Result<MySqlPool, DbError> {
-    Ok(MySqlPoolOptions::new().max_connections(max_conns).connect(dsn).await?)
+    Ok(MySqlPoolOptions::new()
+        .max_connections(max_conns)
+        .connect(dsn)
+        .await?)
 }
 
 /// Idempotente: re-ejecutar no falla.
@@ -34,7 +37,8 @@ pub async fn param_get<T: DeserializeOwned>(
             .await?;
         if let Some(r) = row {
             let s: String = r.try_get("v")?;
-            let v = serde_json::from_str(&s).map_err(|e| DbError::Param(clave.into(), e.to_string()))?;
+            let v = serde_json::from_str(&s)
+                .map_err(|e| DbError::Param(clave.into(), e.to_string()))?;
             return Ok(Some(v));
         }
     }
@@ -47,7 +51,8 @@ pub async fn param_set<T: Serialize>(
     contribuyente_id: Option<i64>,
     valor: &T,
 ) -> Result<(), DbError> {
-    let json = serde_json::to_string(valor).map_err(|e| DbError::Param(clave.into(), e.to_string()))?;
+    let json =
+        serde_json::to_string(valor).map_err(|e| DbError::Param(clave.into(), e.to_string()))?;
     let (id, alcance) = match contribuyente_id {
         Some(id) => (id, "CONTRIBUYENTE"),
         None => (0, "APP"),
@@ -72,13 +77,15 @@ pub async fn audit(
     entidad_id: Option<&str>,
     mensaje: &str,
 ) -> Result<(), DbError> {
-    sqlx::query("INSERT INTO audit_trail (nivel, entidad, entidad_id, mensaje) VALUES (?, ?, ?, ?)")
-        .bind(nivel)
-        .bind(entidad)
-        .bind(entidad_id)
-        .bind(mensaje)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "INSERT INTO audit_trail (nivel, entidad, entidad_id, mensaje) VALUES (?, ?, ?, ?)",
+    )
+    .bind(nivel)
+    .bind(entidad)
+    .bind(entidad_id)
+    .bind(mensaje)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
