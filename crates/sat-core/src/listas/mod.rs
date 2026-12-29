@@ -1,11 +1,12 @@
 //! Listados públicos del SAT (datos abiertos): 69-B (EFOS), 69-B Bis y no localizados (F4.4, FR-19).
 //! Sustituye a los servicios privados de dSoft. Los archivos vienen por **RFC** (no por UUID); el cruce
 //! es contra `cfdi.s_rfc_emisor`. Orientativo: no sustituye la consulta oficial ni es asesoría fiscal.
+use crate::db::Db;
+use crate::en_db;
 use crate::error::EngineError;
-use crate::reportes::Tabla;
+use crate::reportes::{tabla, Tabla};
 use chrono::{NaiveDate, Utc};
 use sha2::{Digest, Sha256};
-use sqlx::MySqlPool;
 
 const BASE: &str =
     "https://wu1agsprosta001.blob.core.windows.net/agsc-publicaciones/Datos_abiertos";
@@ -247,18 +248,16 @@ pub struct Actualizacion {
 }
 
 /// Reemplaza el contenido de una lista (en una transacción) si el archivo cambió.
-pub async fn actualizar(
-    pool: &MySqlPool,
-    lista: Lista,
-    bytes: &[u8],
-) -> Result<Actualizacion, ListaError> {
+pub async fn actualizar(db: &Db, lista: Lista, bytes: &[u8]) -> Result<Actualizacion, ListaError> {
     let hash = hex::encode(Sha256::digest(bytes));
-    let previo: Option<(String, i32, Option<String>)> = sqlx::query_as(
-        "SELECT sha256, registros, fecha_corte FROM listas_actualizaciones WHERE lista = ?",
-    )
-    .bind(lista.codigo())
-    .fetch_optional(pool)
-    .await?;
+    let previo: Option<(String, i32, Option<String>)> = en_db!(db, |p| {
+        sqlx::query_as(
+            "SELECT sha256, registros, fecha_corte FROM listas_actualizaciones WHERE lista = ?",
+        )
+        .bind(lista.codigo())
+        .fetch_optional(p)
+        .await?
+    });
     if let Some((h, n, corte)) = &previo {
         if *h == hash {
             return Ok(Actualizacion {
@@ -276,46 +275,62 @@ pub async fn actualizar(
             "el archivo no trae registros; se conserva la lista anterior".into(),
         ));
     }
-    let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM listas_negras WHERE lista = ?")
-        .bind(lista.codigo())
-        .execute(&mut *tx)
-        .await?;
-    for chunk in p.entradas.chunks(BATCH) {
-        let ph = vec!["(?,?,?,?,?,?,?,?,?,?)"; chunk.len()].join(",");
-        let sql = format!(
-            "INSERT INTO listas_negras (lista, rfc, nombre, situacion, f_publicacion, f_desvirtuado, f_definitivo, f_sentencia, episodio, vigente) VALUES {ph} \
-             ON DUPLICATE KEY UPDATE nombre=VALUES(nombre), situacion=VALUES(situacion), f_publicacion=VALUES(f_publicacion), \
-             f_desvirtuado=VALUES(f_desvirtuado), f_definitivo=VALUES(f_definitivo), f_sentencia=VALUES(f_sentencia), vigente=VALUES(vigente)"
-        );
-        let mut q = sqlx::query(&sql);
-        for e in chunk {
-            q = q
-                .bind(lista.codigo())
-                .bind(&e.rfc)
-                .bind(&e.nombre)
-                .bind(&e.situacion)
-                .bind(e.f_publicacion)
-                .bind(e.f_desvirtuado)
-                .bind(e.f_definitivo)
-                .bind(e.f_sentencia)
-                .bind(e.episodio)
-                .bind(i8::from(e.vigente));
+    let cola_lista = db.al_duplicar(
+        "lista, rfc, episodio",
+        &[
+            "nombre",
+            "situacion",
+            "f_publicacion",
+            "f_desvirtuado",
+            "f_definitivo",
+            "f_sentencia",
+            "vigente",
+        ],
+    );
+    let cola_estado = db.al_duplicar(
+        "lista",
+        &["sha256", "fecha_corte", "registros", "d_actualizada"],
+    );
+    en_db!(db, |pool| {
+        let mut tx = pool.begin().await?;
+        sqlx::query("DELETE FROM listas_negras WHERE lista = ?")
+            .bind(lista.codigo())
+            .execute(&mut *tx)
+            .await?;
+        for chunk in p.entradas.chunks(BATCH) {
+            let ph = vec!["(?,?,?,?,?,?,?,?,?,?)"; chunk.len()].join(",");
+            let sql = format!(
+                "INSERT INTO listas_negras (lista, rfc, nombre, situacion, f_publicacion, f_desvirtuado, f_definitivo, f_sentencia, episodio, vigente) VALUES {ph} {cola_lista}"
+            );
+            let mut q = sqlx::query(&sql);
+            for e in chunk {
+                q = q
+                    .bind(lista.codigo())
+                    .bind(&e.rfc)
+                    .bind(&e.nombre)
+                    .bind(&e.situacion)
+                    .bind(e.f_publicacion)
+                    .bind(e.f_desvirtuado)
+                    .bind(e.f_definitivo)
+                    .bind(e.f_sentencia)
+                    .bind(e.episodio)
+                    .bind(i8::from(e.vigente));
+            }
+            q.execute(&mut *tx).await?;
         }
-        q.execute(&mut *tx).await?;
-    }
-    sqlx::query(
-        "INSERT INTO listas_actualizaciones (lista, sha256, fecha_corte, registros, d_actualizada) VALUES (?,?,?,?,?) \
-         ON DUPLICATE KEY UPDATE sha256=VALUES(sha256), fecha_corte=VALUES(fecha_corte), registros=VALUES(registros), d_actualizada=VALUES(d_actualizada)",
-    )
-    .bind(lista.codigo())
-    .bind(&hash)
-    .bind(&p.fecha_corte)
-    .bind(p.entradas.len() as i32)
-    .bind(Utc::now().naive_utc())
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
+        let sql = format!(
+            "INSERT INTO listas_actualizaciones (lista, sha256, fecha_corte, registros, d_actualizada) VALUES (?,?,?,?,?) {cola_estado}"
+        );
+        sqlx::query(&sql)
+            .bind(lista.codigo())
+            .bind(&hash)
+            .bind(&p.fecha_corte)
+            .bind(p.entradas.len() as i32)
+            .bind(Utc::now().naive_utc())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    });
     Ok(Actualizacion {
         lista: lista.codigo(),
         registros: p.entradas.len(),
@@ -327,7 +342,7 @@ pub async fn actualizar(
 
 /// Descarga y actualiza una lista desde `url` (por defecto la oficial).
 pub async fn descargar_y_actualizar(
-    pool: &MySqlPool,
+    db: &Db,
     lista: Lista,
     url: Option<&str>,
 ) -> Result<Actualizacion, ListaError> {
@@ -335,16 +350,19 @@ pub async fn descargar_y_actualizar(
         .map(str::to_string)
         .unwrap_or_else(|| lista.url_oficial());
     let b = descargar(&url).await?;
-    actualizar(pool, lista, &b).await
+    actualizar(db, lista, &b).await
 }
 
 /// Estado de cada lista cargada: corte, registros y última actualización.
-pub async fn estado(pool: &MySqlPool) -> Result<Tabla, EngineError> {
-    let q = sqlx::query(
-        "SELECT lista, COALESCE(fecha_corte,'') AS fecha_corte, CAST(registros AS CHAR) AS registros, \
-         DATE_FORMAT(d_actualizada,'%Y-%m-%d %H:%i') AS actualizada FROM listas_actualizaciones ORDER BY lista",
-    );
-    crate::reportes::tabla(q, pool).await
+pub async fn estado(db: &Db) -> Result<Tabla, EngineError> {
+    // `substr` sobre el texto de la fecha sirve igual en MySQL y en SQLite.
+    en_db!(db, |p| {
+        let q = sqlx::query(
+            "SELECT lista, COALESCE(fecha_corte,'') AS fecha_corte, CAST(registros AS CHAR) AS registros, \
+             substr(CAST(d_actualizada AS CHAR),1,16) AS actualizada FROM listas_actualizaciones ORDER BY lista",
+        );
+        tabla(&q.fetch_all(p).await?)
+    })
 }
 
 /// CFDI cuyo **emisor** aparece en alguna lista, con el estado del contribuyente en ella.
@@ -352,27 +370,35 @@ pub async fn estado(pool: &MySqlPool) -> Result<Tabla, EngineError> {
 /// Se cruza con el episodio vigente (el más reciente) de cada RFC; `episodios` indica si hay historial.
 /// `emitido_desde_publicacion` compara la fecha de emisión con la primera publicación (orientativo).
 pub async fn emisores_en_listas(
-    pool: &MySqlPool,
+    db: &Db,
     contribuyente_id: Option<i64>,
 ) -> Result<Tabla, EngineError> {
-    let q = sqlx::query(
-        "SELECT x.uuid, DATE_FORMAT(x.d_fecha_emision,'%Y-%m-%d') AS fecha_emision, x.s_rfc_emisor AS rfc_emisor, \
+    const ALERTA: &str =
+        "CASE WHEN l.situacion IN ('Desvirtuado','Sentencia Favorable') THEN 'Sin efecto' \
+         WHEN l.situacion = 'Definitivo' THEN 'Alta' ELSE 'Media' END";
+    let total = db.sql(
+        "CAST(COALESCE(x.d_total,0) AS CHAR)",
+        "printf('%.2f', COALESCE(x.d_total,0))",
+    );
+    let sql = format!(
+        "SELECT x.uuid, substr(CAST(x.d_fecha_emision AS CHAR),1,10) AS fecha_emision, x.s_rfc_emisor AS rfc_emisor, \
          COALESCE(x.s_nombre_emisor,'') AS emisor, l.lista, COALESCE(l.situacion,'') AS situacion, \
-         CASE WHEN l.situacion IN ('Desvirtuado','Sentencia Favorable') THEN 'Sin efecto' \
-              WHEN l.situacion = 'Definitivo' THEN 'Alta' ELSE 'Media' END AS alerta, \
-         COALESCE(DATE_FORMAT(l.f_publicacion,'%Y-%m-%d'),'') AS publicado, \
-         COALESCE(DATE_FORMAT(l.f_definitivo,'%Y-%m-%d'),'') AS definitivo, \
-         IF(l.f_publicacion IS NOT NULL AND DATE(x.d_fecha_emision) >= l.f_publicacion,'Sí','No') AS emitido_desde_publicacion, \
-         CAST(COALESCE(x.d_total,0) AS CHAR) AS total, \
+         {ALERTA} AS alerta, \
+         COALESCE(CAST(l.f_publicacion AS CHAR),'') AS publicado, \
+         COALESCE(CAST(l.f_definitivo AS CHAR),'') AS definitivo, \
+         CASE WHEN l.f_publicacion IS NOT NULL AND DATE(x.d_fecha_emision) >= l.f_publicacion THEN 'Sí' ELSE 'No' END AS emitido_desde_publicacion, \
+         {total} AS total, \
          CAST((SELECT COUNT(*) FROM listas_negras h WHERE h.lista = l.lista AND h.rfc = l.rfc) AS CHAR) AS episodios \
          FROM cfdi x JOIN listas_negras l ON l.rfc = x.s_rfc_emisor AND l.vigente = 1 \
          WHERE (? IS NULL OR x.contribuyente_id = ?) \
-         ORDER BY FIELD(CASE WHEN l.situacion IN ('Desvirtuado','Sentencia Favorable') THEN 'Sin efecto' WHEN l.situacion = 'Definitivo' THEN 'Alta' ELSE 'Media' END, 'Alta','Media','Sin efecto'), \
-         x.d_fecha_emision DESC",
-    )
-    .bind(contribuyente_id)
-    .bind(contribuyente_id);
-    crate::reportes::tabla(q, pool).await
+         ORDER BY CASE {ALERTA} WHEN 'Alta' THEN 1 WHEN 'Media' THEN 2 ELSE 3 END, x.d_fecha_emision DESC"
+    );
+    en_db!(db, |p| {
+        let q = sqlx::query(&sql)
+            .bind(contribuyente_id)
+            .bind(contribuyente_id);
+        tabla(&q.fetch_all(p).await?)
+    })
 }
 
 #[cfg(test)]

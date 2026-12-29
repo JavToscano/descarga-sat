@@ -23,6 +23,16 @@ sin que lo pida el usuario.
   pruebas antes de construir instaladores.
 - **Idioma.** Textos de la interfaz, mensajes de error y documentación en español.
 
+## Base de datos
+
+Hay dos motores, SQLite y MySQL (`sat_core::db::Db`), a elección del usuario en el primer arranque.
+
+- Cada consulta se escribe una vez dentro de `en_db!`; donde el dialecto difiere se usa `Db::sql` o `Db::al_duplicar`.
+  Evita `IF()`, `FIELD()` y `DATE_FORMAT()`, que no existen en SQLite.
+- Cada cambio de esquema lleva dos migraciones: `crates/sat-core/migrations/` (MySQL) y `migrations_sqlite/`.
+  No edites una migración ya publicada.
+- Las pruebas de base corren siempre en SQLite y además en MySQL si `DATABASE_URL` está definida (`tests/common`).
+
 ## Diagnóstico
 
 La app registra todo lo necesario para arreglar errores en `<datos de la app>/logs/` (en macOS:
@@ -38,7 +48,7 @@ La app registra todo lo necesario para arreglar errores en `<datos de la app>/lo
 
 ## Estructura
 
-- `crates/sat-core`: librería (`sat_core`) y CLI `satctl`. Canal portal (`portal/`), importación a MySQL, reportes, listas negras.
+- `crates/sat-core`: librería (`sat_core`) y CLI `satctl`. Canal portal (`portal/`), importación a la base, reportes, listas negras.
 - `crates/sat-mock`: simulador (wiremock) del portal del SAT, para pruebas sin red.
 - `sat-app/`: app Tauri 2 (`src-tauri/`, Rust) con interfaz Svelte 5 + TypeScript + Tailwind 4 + shadcn-svelte (`src/`).
 
@@ -77,4 +87,4 @@ pero el volcado contiene datos del contribuyente: no lo subas ni lo compartas).
 - Toda mejora de lógica lleva prueba; el portal se prueba contra `sat-mock`, no contra el SAT.
 - La interfaz debe ser responsiva (sin anchos fijos) y el avance de trabajos largos no debe perderse al cambiar de vista.
 - Las descargas se guardan en `<descargas>/<RFC>/portal/xml/<Recibidos|Emitidos>/<UUID>.xml|pdf` y se importan
-  a MySQL mes por mes; las escrituras son atómicas (`.part` y renombrar) para poder reanudar.
+  a la base de datos mes por mes; las escrituras son atómicas (`.part` y renombrar) para poder reanudar.

@@ -1,7 +1,11 @@
-//! Canal portal (RFC+CIEC) contra el simulador `sat_mock::portal`. El import a MySQL requiere `DATABASE_URL`.
+//! Canal portal (RFC+CIEC) contra el simulador `sat_mock::portal`. El import se prueba en SQLite y, con `DATABASE_URL`, en MySQL.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
+mod common;
+
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
+use sat_core::db::Db;
+use sat_core::en_db;
 use sat_core::import::meta::leer_zip_meta;
 use sat_core::portal::sync::{
     descargar_meta, descargar_pdfs, descargar_xml, importar_xml, Opciones,
@@ -200,24 +204,15 @@ async fn contrasena_incorrecta_y_captcha_cancelado() {
 }
 
 #[tokio::test]
-async fn importa_a_mysql_idempotente() {
-    let Ok(dsn) = std::env::var("DATABASE_URL") else {
-        eprintln!("DATABASE_URL no definido: prueba omitida");
-        return;
-    };
-    let admin = sat_core::db::connect(&dsn, 2).await.expect("admin");
-    let db = format!("t_{:x}", rand::random::<u64>());
-    sqlx::query(&format!("CREATE DATABASE {db}"))
-        .execute(&admin)
-        .await
-        .expect("create");
-    let pool = sat_core::db::connect(&format!("{}/{db}", dsn.rsplit_once('/').expect("dsn").0), 4)
-        .await
-        .expect("pool");
-    sat_core::db::migrate(&pool).await.expect("migrate");
-    let cid = sat_core::repo::contribuyente_create(&pool, "AAA010101AAA", "Prueba")
-        .await
-        .expect("c");
+async fn importa_metadatos_idempotente() {
+    for base in common::bases().await {
+        importa_metadatos(&base.db).await;
+        base.cerrar().await;
+    }
+}
+
+async fn importa_metadatos(db: &Db) {
+    let cid = crear_contribuyente(db).await;
 
     let m = MockPortal::start(cfdis(20), 8).await;
     let mut c = PortalClient::new(PortalUrls::unico(&m.url())).expect("cliente");
@@ -237,32 +232,22 @@ async fn importa_a_mysql_idempotente() {
     )
     .await
     .expect("d");
-    let n1 =
-        sat_core::portal::sync::importar_resultado(&pool, cid, "AAA010101AAA", a, b, &res.zips)
-            .await
-            .expect("imp");
+    let n1 = sat_core::portal::sync::importar_resultado(db, cid, "AAA010101AAA", a, b, &res.zips)
+        .await
+        .expect("imp");
     assert_eq!(n1, 20);
     // Segunda corrida del mismo periodo: no importa ni duplica nada.
-    let n2 =
-        sat_core::portal::sync::importar_resultado(&pool, cid, "AAA010101AAA", a, b, &res.zips)
-            .await
-            .expect("reimp");
+    let n2 = sat_core::portal::sync::importar_resultado(db, cid, "AAA010101AAA", a, b, &res.zips)
+        .await
+        .expect("reimp");
     assert_eq!(n2, 0);
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cfdi")
-        .fetch_one(&pool)
-        .await
-        .expect("n");
-    assert_eq!(n, 20);
-    let canal: String = sqlx::query_scalar("SELECT canal FROM solicitudes LIMIT 1")
-        .fetch_one(&pool)
-        .await
-        .expect("canal");
-    assert_eq!(canal, "portal");
-    pool.close().await;
-    sqlx::query(&format!("DROP DATABASE {db}"))
-        .execute(&admin)
-        .await
-        .expect("drop");
+    let (n, canal): (i64, String) = en_db!(db, |p| {
+        sqlx::query_as("SELECT (SELECT COUNT(*) FROM cfdi), canal FROM solicitudes LIMIT 1")
+            .fetch_one(p)
+            .await
+            .expect("n")
+    });
+    assert_eq!((n, canal.as_str()), (20, "portal"));
 }
 
 #[tokio::test]
@@ -363,23 +348,8 @@ async fn un_fallo_deja_diagnostico_sin_contrasena() {
     assert!(d.join("respuesta.bin").exists());
 }
 
-async fn pool_de_pruebas() -> Option<sqlx::MySqlPool> {
-    let dsn = std::env::var("DATABASE_URL").ok()?;
-    let admin = sat_core::db::connect(&dsn, 2).await.expect("admin");
-    let db = format!("t_{:x}", rand::random::<u64>());
-    sqlx::query(&format!("CREATE DATABASE {db}"))
-        .execute(&admin)
-        .await
-        .expect("create");
-    let pool = sat_core::db::connect(&format!("{}/{db}", dsn.rsplit_once('/').expect("dsn").0), 4)
-        .await
-        .expect("pool");
-    sat_core::db::migrate(&pool).await.expect("migrate");
-    Some(pool)
-}
-
-async fn crear_contribuyente(pool: &sqlx::MySqlPool) -> i64 {
-    sat_core::repo::contribuyente_create(pool, "AAA010101AAA", "Prueba")
+async fn crear_contribuyente(db: &Db) -> i64 {
+    sat_core::repo::contribuyente_create(db, "AAA010101AAA", "Prueba")
         .await
         .expect("c")
 }
@@ -432,9 +402,13 @@ async fn pdf_opcional_junto_al_xml() {
 
 #[tokio::test]
 async fn xml_se_importa_a_cfdi() {
-    let Some(pool) = pool_de_pruebas().await else {
-        return eprintln!("omitido: sin DATABASE_URL");
-    };
+    for base in common::bases().await {
+        importa_xml(&base.db).await;
+        base.cerrar().await;
+    }
+}
+
+async fn importa_xml(db: &Db) {
     let m = MockPortal::start(cfdis(3), 500).await;
     let mut c = PortalClient::new(PortalUrls::unico(&m.url())).expect("cliente");
     c.login("AAA010101AAA", CIEC_OK, &Captcha(CAPTCHA_OK, 0.into()))
@@ -453,11 +427,17 @@ async fn xml_se_importa_a_cfdi() {
     )
     .await
     .expect("xml");
-    let cid = crear_contribuyente(&pool).await;
-    let n = importar_xml(&pool, cid, "AAA010101AAA", d, h, out.path(), &r.xmls)
+    let cid = crear_contribuyente(db).await;
+    let n = importar_xml(db, cid, "AAA010101AAA", d, h, out.path(), &r.xmls)
         .await
         .expect("importa");
     assert_eq!(n, 3);
-    let (canal, fam): (String, String) = sqlx::query_as("SELECT CAST(canal AS CHAR), CAST(familia AS CHAR) FROM solicitudes WHERE contribuyente_id = ? ORDER BY id DESC LIMIT 1").bind(cid).fetch_one(&pool).await.expect("sol");
+    let (canal, fam): (String, String) = en_db!(db, |p| {
+        sqlx::query_as("SELECT CAST(canal AS CHAR), CAST(familia AS CHAR) FROM solicitudes WHERE contribuyente_id = ? ORDER BY id DESC LIMIT 1")
+            .bind(cid)
+            .fetch_one(p)
+            .await
+            .expect("sol")
+    });
     assert_eq!((canal.as_str(), fam.as_str()), ("portal", "CFDI"));
 }

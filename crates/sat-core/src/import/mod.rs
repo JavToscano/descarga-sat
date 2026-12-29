@@ -4,9 +4,10 @@ pub mod meta;
 pub mod parser;
 
 use crate::crypto::zipseal::password_from_rfc;
+use crate::db::Db;
+use crate::en_db;
 use crate::error::{EngineError, ImportError};
 pub use parser::{parse_cfdi, CfdiRow};
-use sqlx::mysql::MySqlPool;
 use std::io::Read;
 use std::path::Path;
 
@@ -75,45 +76,59 @@ pub fn leer_zip(
 
 /// Upsert idempotente por UUID, en lotes. Devuelve filas procesadas.
 pub async fn upsert(
-    pool: &MySqlPool,
+    db: &Db,
     rows: &[CfdiRow],
     contribuyente_id: Option<i64>,
 ) -> Result<usize, EngineError> {
+    let cola = db.al_duplicar(
+        "uuid",
+        &[
+            "s_folio",
+            "s_rfc_emisor",
+            "s_nombre_emisor",
+            "s_rfc_receptor",
+            "s_nombre_receptor",
+            "s_pac",
+            "d_fecha_emision",
+            "d_fecha_certificacion",
+            "d_total",
+            "s_tipo_comprobante",
+            "contribuyente_id",
+            "b_descargado",
+        ],
+    );
     for chunk in rows.chunks(BATCH) {
         let ph = vec!["(?,?,?,?,?,?,?,?,?,?,?,?,1)"; chunk.len()].join(",");
         let sql = format!(
             "INSERT INTO cfdi (uuid, s_folio, s_rfc_emisor, s_nombre_emisor, s_rfc_receptor, s_nombre_receptor, s_pac, \
-             d_fecha_emision, d_fecha_certificacion, d_total, s_tipo_comprobante, contribuyente_id, b_descargado) VALUES {ph} \
-             ON DUPLICATE KEY UPDATE s_folio=VALUES(s_folio), s_rfc_emisor=VALUES(s_rfc_emisor), \
-             s_nombre_emisor=VALUES(s_nombre_emisor), s_rfc_receptor=VALUES(s_rfc_receptor), \
-             s_nombre_receptor=VALUES(s_nombre_receptor), s_pac=VALUES(s_pac), d_fecha_emision=VALUES(d_fecha_emision), \
-             d_fecha_certificacion=VALUES(d_fecha_certificacion), d_total=VALUES(d_total), \
-             s_tipo_comprobante=VALUES(s_tipo_comprobante), contribuyente_id=VALUES(contribuyente_id), b_descargado=1"
+             d_fecha_emision, d_fecha_certificacion, d_total, s_tipo_comprobante, contribuyente_id, b_descargado) VALUES {ph} {cola}"
         );
-        let mut q = sqlx::query(&sql);
-        for r in chunk {
-            q = q
-                .bind(&r.uuid)
-                .bind(&r.folio)
-                .bind(&r.rfc_emisor)
-                .bind(&r.nombre_emisor)
-                .bind(&r.rfc_receptor)
-                .bind(&r.nombre_receptor)
-                .bind(&r.pac)
-                .bind(r.fecha_emision)
-                .bind(r.fecha_certificacion)
-                .bind(&r.total)
-                .bind(&r.tipo_comprobante)
-                .bind(contribuyente_id);
-        }
-        q.execute(pool).await?;
+        en_db!(db, |p| {
+            let mut q = sqlx::query(&sql);
+            for r in chunk {
+                q = q
+                    .bind(&r.uuid)
+                    .bind(&r.folio)
+                    .bind(&r.rfc_emisor)
+                    .bind(&r.nombre_emisor)
+                    .bind(&r.rfc_receptor)
+                    .bind(&r.nombre_receptor)
+                    .bind(&r.pac)
+                    .bind(r.fecha_emision)
+                    .bind(r.fecha_certificacion)
+                    .bind(&r.total)
+                    .bind(&r.tipo_comprobante)
+                    .bind(contribuyente_id);
+            }
+            q.execute(p).await?;
+        });
     }
     Ok(rows.len())
 }
 
 /// zip → BD. La contraseña (ASEGURAR) se deriva del RFC del solicitante si hace falta.
 pub async fn importar_zip(
-    pool: &MySqlPool,
+    db: &Db,
     path: &Path,
     contribuyente_id: Option<i64>,
     rfc_solicitante: &str,
@@ -123,6 +138,6 @@ pub async fn importar_zip(
     let (rows, mut rep) = tokio::task::spawn_blocking(move || leer_zip(&p, Some(&pw)))
         .await
         .map_err(|e| EngineError::Invalid(e.to_string()))??;
-    rep.importados = upsert(pool, &rows, contribuyente_id).await?;
+    rep.importados = upsert(db, &rows, contribuyente_id).await?;
     Ok(rep)
 }

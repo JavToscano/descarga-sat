@@ -5,23 +5,15 @@
   import { Button } from '$lib/components/ui/button'
   import { Input } from '$lib/components/ui/input'
   import { Label } from '$lib/components/ui/label'
+  import SelectorBase from '$lib/SelectorBase.svelte'
   import * as Card from '$lib/components/ui/card'
 
   let cfg = $state<AppConfig | null>(null)
-  let probando = $state(false)
-  let conexion = $state<'ok' | 'error' | null>(null)
   let logs = $state('')
 
   onMount(async () => {
     try { cfg = await api.config(); logs = await api.logsDir() } catch (e) { fallo(e) }
   })
-
-  async function probar() {
-    if (!cfg) return
-    probando = true
-    conexion = null
-    try { await api.probarDsn(cfg.mysql_dsn); conexion = 'ok' } catch (e) { conexion = 'error'; fallo(e) } finally { probando = false }
-  }
 
   async function guardar(e: Event) {
     e.preventDefault()
@@ -33,17 +25,10 @@
 {#if cfg}
   <form class="w-full space-y-6 lg:max-w-3xl xl:max-w-5xl" onsubmit={guardar}>
     <Card.Root>
-      <Card.Header><Card.Title class="text-base">Base de datos MySQL</Card.Title></Card.Header>
+      <Card.Header><Card.Title class="text-base">Base de datos</Card.Title></Card.Header>
       <Card.Content class="space-y-3">
-        <div class="space-y-1.5">
-          <Label for="dsn">Cadena de conexión</Label>
-          <Input id="dsn" class="font-mono text-sm" bind:value={cfg.mysql_dsn} oninput={() => (conexion = null)} />
-        </div>
-        <div class="flex items-center gap-3">
-          <Button type="button" variant="outline" size="sm" onclick={probar} disabled={probando}>{probando ? 'Probando…' : 'Probar conexión'}</Button>
-          {#if conexion === 'ok'}<span class="text-sm text-green-700">Conexión correcta</span>{/if}
-          {#if conexion === 'error'}<span class="text-destructive text-sm">No se pudo conectar</span>{/if}
-        </div>
+        <SelectorBase bind:cfg />
+        <p class="text-muted-foreground text-sm">Al cambiar de base, los datos ya importados no se copian a la nueva.</p>
       </Card.Content>
     </Card.Root>
 

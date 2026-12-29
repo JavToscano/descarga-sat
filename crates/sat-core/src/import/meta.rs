@@ -1,8 +1,9 @@
 //! Importación de paquetes de metadatos (F2.10, FR-12). Formato SAT: texto con
 //! delimitador `~`, primera línea de encabezados (Uuid~RfcEmisor~...~Estatus~FechaCancelacion).
+use crate::db::Db;
+use crate::en_db;
 use crate::error::{EngineError, ImportError};
 use chrono::{Datelike, NaiveDateTime};
-use sqlx::mysql::MySqlPool;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -166,7 +167,7 @@ pub struct MetaReport {
 /// Escribe `metadatos` (idempotente por solicitud+uuid) y actualiza/crea `cfdi`:
 /// los comprobantes nuevos entran con `b_descargado = 0`; los existentes solo cambian estatus.
 pub async fn importar_meta(
-    pool: &MySqlPool,
+    db: &Db,
     path: &Path,
     solicitud_id: i64,
     contribuyente_id: Option<i64>,
@@ -176,53 +177,67 @@ pub async fn importar_meta(
         .await
         .map_err(|e| EngineError::Invalid(e.to_string()))??;
     let ruta = path.to_string_lossy().into_owned();
+    let cola_cfdi = db.al_duplicar(
+        "uuid",
+        &[
+            "s_estatus_cancelacion",
+            "i_estado_comprobante",
+            "d_fecha_cancelacion",
+        ],
+    );
+    let cola_meta = db.al_duplicar(
+        "solicitud_id, uuid",
+        &["anio", "mes", "ruta_descarga", "importado"],
+    );
     for chunk in rows.chunks(BATCH) {
         let ph = vec!["(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)"; chunk.len()].join(",");
         let sql = format!(
             "INSERT INTO cfdi (uuid, s_rfc_emisor, s_nombre_emisor, s_rfc_receptor, s_nombre_receptor, s_pac, d_fecha_emision, \
              d_fecha_certificacion, d_total, s_tipo_comprobante, s_estatus_cancelacion, i_estado_comprobante, d_fecha_cancelacion, \
-             contribuyente_id, b_descargado) VALUES {ph} ON DUPLICATE KEY UPDATE s_estatus_cancelacion=VALUES(s_estatus_cancelacion), \
-             i_estado_comprobante=VALUES(i_estado_comprobante), d_fecha_cancelacion=VALUES(d_fecha_cancelacion)"
+             contribuyente_id, b_descargado) VALUES {ph} {cola_cfdi}"
         );
-        let mut q = sqlx::query(&sql);
-        for r in chunk {
-            q = q
-                .bind(&r.uuid)
-                .bind(&r.rfc_emisor)
-                .bind(&r.nombre_emisor)
-                .bind(&r.rfc_receptor)
-                .bind(&r.nombre_receptor)
-                .bind(&r.pac)
-                .bind(r.fecha_emision)
-                .bind(r.fecha_certificacion)
-                .bind(&r.monto)
-                .bind(&r.efecto)
-                .bind(if r.vigente { "Vigente" } else { "Cancelado" })
-                .bind(i8::from(r.vigente))
-                .bind(r.fecha_cancelacion)
-                .bind(contribuyente_id);
-        }
-        q.execute(pool).await?;
+        en_db!(db, |p| {
+            let mut q = sqlx::query(&sql);
+            for r in chunk {
+                q = q
+                    .bind(&r.uuid)
+                    .bind(&r.rfc_emisor)
+                    .bind(&r.nombre_emisor)
+                    .bind(&r.rfc_receptor)
+                    .bind(&r.nombre_receptor)
+                    .bind(&r.pac)
+                    .bind(r.fecha_emision)
+                    .bind(r.fecha_certificacion)
+                    .bind(&r.monto)
+                    .bind(&r.efecto)
+                    .bind(if r.vigente { "Vigente" } else { "Cancelado" })
+                    .bind(i8::from(r.vigente))
+                    .bind(r.fecha_cancelacion)
+                    .bind(contribuyente_id);
+            }
+            q.execute(p).await?;
+        });
 
         let ph = vec!["(?,?,?,?,1,?,1)"; chunk.len()].join(",");
         let sql = format!(
-            "INSERT INTO metadatos (solicitud_id, uuid, anio, mes, cantidad, ruta_descarga, importado) VALUES {ph} \
-             ON DUPLICATE KEY UPDATE anio=VALUES(anio), mes=VALUES(mes), ruta_descarga=VALUES(ruta_descarga), importado=1"
+            "INSERT INTO metadatos (solicitud_id, uuid, anio, mes, cantidad, ruta_descarga, importado) VALUES {ph} {cola_meta}"
         );
-        let mut q = sqlx::query(&sql);
-        for r in chunk {
-            let (y, m) = r
-                .fecha_emision
-                .map(|d| (d.year() as i16, d.month() as i8))
-                .unwrap_or((0, 0));
-            q = q
-                .bind(solicitud_id)
-                .bind(&r.uuid)
-                .bind(y)
-                .bind(m)
-                .bind(&ruta);
-        }
-        q.execute(pool).await?;
+        en_db!(db, |p| {
+            let mut q = sqlx::query(&sql);
+            for r in chunk {
+                let (y, m) = r
+                    .fecha_emision
+                    .map(|d| (d.year() as i16, d.month() as i8))
+                    .unwrap_or((0, 0));
+                q = q
+                    .bind(solicitud_id)
+                    .bind(&r.uuid)
+                    .bind(y)
+                    .bind(m)
+                    .bind(&ruta);
+            }
+            q.execute(p).await?;
+        });
     }
     Ok(MetaReport {
         archivos,

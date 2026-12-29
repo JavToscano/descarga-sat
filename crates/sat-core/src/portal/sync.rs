@@ -1,11 +1,12 @@
 //! Descarga de metadatos del periodo completo por el portal: partición adaptativa + import a MySQL.
 use super::client::{ConsultaXml, PortalClient, PortalError, ResultadoConsulta, TipoPortal};
 use super::rango::{meses, partir, Rango};
+use crate::db::{Db, IdInsertado};
+use crate::en_db;
 use crate::error::EngineError;
 use crate::import::meta::importar_meta;
 use chrono::NaiveDateTime;
 use rand::RngCore;
-use sqlx::MySqlPool;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -193,7 +194,7 @@ fn id_local() -> String {
 /// Registra la solicitud (canal portal) y los paquetes, e importa los zips a `cfdi`/`metadatos`.
 /// Idempotente por UUID; la solicitud queda cerrada (estado 3, descarga 3).
 pub async fn importar_resultado(
-    pool: &MySqlPool,
+    db: &Db,
     contribuyente_id: i64,
     rfc: &str,
     desde: NaiveDateTime,
@@ -203,31 +204,35 @@ pub async fn importar_resultado(
     let mut total = 0;
     for (t, guid, ruta) in zips {
         // Idempotente: un GUID del portal ya registrado no se vuelve a importar.
-        let existe: Option<i64> = sqlx::query_scalar("SELECT id FROM solicitudes WHERE canal = 'portal' AND id_sat = ? AND contribuyente_id = ?")
+        let existe: Option<i64> = en_db!(db, |p| {
+            sqlx::query_scalar("SELECT id FROM solicitudes WHERE canal = 'portal' AND id_sat = ? AND contribuyente_id = ?")
             .bind(guid)
             .bind(contribuyente_id)
-            .fetch_optional(pool)
-            .await?;
+            .fetch_optional(p)
+            .await?
+        });
         if existe.is_some() {
             continue;
         }
-        let sid = sqlx::query(
-            "INSERT INTO solicitudes (contribuyente_id, id_local, id_sat, id_sat_case, i_tipo_tarea, s_tipo_tarea, familia, rfc_solicitante, \
-             fecha_ini, fecha_fin, i_estado_solicitud, s_estatus, i_estatus_descarga, s_descarga, canal) \
-             VALUES (?, ?, ?, ?, 4, 'Metadatos', 'META', ?, ?, ?, 3, ?, 3, 'Descargada', 'portal')",
-        )
-        .bind(contribuyente_id)
-        .bind(id_local())
-        .bind(guid)
-        .bind(guid)
-        .bind(rfc)
-        .bind(desde)
-        .bind(hasta)
-        .bind(format!("Portal {}", nombre(*t)))
-        .execute(pool)
-        .await?
-        .last_insert_id() as i64;
-        let rep = importar_meta(pool, ruta, sid, Some(contribuyente_id)).await?;
+        let sid = en_db!(db, |p| {
+            sqlx::query(
+                    "INSERT INTO solicitudes (contribuyente_id, id_local, id_sat, id_sat_case, i_tipo_tarea, s_tipo_tarea, familia, rfc_solicitante, \
+                     fecha_ini, fecha_fin, i_estado_solicitud, s_estatus, i_estatus_descarga, s_descarga, canal) \
+                     VALUES (?, ?, ?, ?, 4, 'Metadatos', 'META', ?, ?, ?, 3, ?, 3, 'Descargada', 'portal')",
+                )
+                .bind(contribuyente_id)
+                .bind(id_local())
+                .bind(guid)
+                .bind(guid)
+                .bind(rfc)
+                .bind(desde)
+                .bind(hasta)
+                .bind(format!("Portal {}", nombre(*t)))
+                .execute(p)
+                .await?
+        .id_insertado()
+        });
+        let rep = importar_meta(db, ruta, sid, Some(contribuyente_id)).await?;
         tracing::info!(
             "portal: metadatos {} importados ({} cancelados, {} con error)",
             rep.importados,
@@ -237,7 +242,8 @@ pub async fn importar_resultado(
         for (donde, m) in rep.errores.iter().take(50) {
             tracing::warn!("portal: metadatos {donde}: {m}");
         }
-        sqlx::query(
+        en_db!(db, |p| {
+            sqlx::query(
             "INSERT INTO paquetes (solicitud_id, s_paquete, i_estatus_descarga, i_num_registros, b_importado, s_ruta_descarga, b_descarga) \
              VALUES (?, ?, 3, ?, 1, ?, 1)",
         )
@@ -245,13 +251,16 @@ pub async fn importar_resultado(
         .bind(guid)
         .bind(rep.importados as i32)
         .bind(ruta.to_string_lossy().as_ref())
-        .execute(pool)
+        .execute(p)
         .await?;
-        sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?")
-            .bind(rep.importados as i32)
-            .bind(sid)
-            .execute(pool)
-            .await?;
+        });
+        en_db!(db, |p| {
+            sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?")
+                .bind(rep.importados as i32)
+                .bind(sid)
+                .execute(p)
+                .await?;
+        });
         total += rep.importados;
     }
     Ok(total)
@@ -610,7 +619,7 @@ enum Bajada {
 
 /// Empaqueta los XML de cada tipo en un zip, lo registra como solicitud de canal portal e importa.
 pub async fn importar_xml(
-    pool: &MySqlPool,
+    db: &Db,
     contribuyente_id: i64,
     rfc: &str,
     desde: NaiveDateTime,
@@ -651,24 +660,26 @@ pub async fn importar_xml(
         }
         let id = id_local();
         let tarea = if t == TipoPortal::Emitidos { 1 } else { 2 };
-        let sid = sqlx::query(
-            "INSERT INTO solicitudes (contribuyente_id, id_local, id_sat, id_sat_case, i_tipo_tarea, s_tipo_tarea, familia, rfc_solicitante, \
-             fecha_ini, fecha_fin, i_estado_solicitud, s_estatus, i_estatus_descarga, s_descarga, canal) \
-             VALUES (?, ?, ?, ?, ?, 'CFDI', 'CFDI', ?, ?, ?, 3, ?, 3, 'Descargada', 'portal')",
-        )
-        .bind(contribuyente_id)
-        .bind(&id)
-        .bind(format!("PORTAL-XML-{id}"))
-        .bind(format!("PORTAL-XML-{id}"))
-        .bind(tarea)
-        .bind(rfc)
-        .bind(desde)
-        .bind(hasta)
-        .bind(format!("Portal {} XML", nombre(t)))
-        .execute(pool)
-        .await?
-        .last_insert_id() as i64;
-        let rep = crate::import::importar_zip(pool, &zip_path, Some(contribuyente_id), rfc).await?;
+        let sid = en_db!(db, |p| {
+            sqlx::query(
+                    "INSERT INTO solicitudes (contribuyente_id, id_local, id_sat, id_sat_case, i_tipo_tarea, s_tipo_tarea, familia, rfc_solicitante, \
+                     fecha_ini, fecha_fin, i_estado_solicitud, s_estatus, i_estatus_descarga, s_descarga, canal) \
+                     VALUES (?, ?, ?, ?, ?, 'CFDI', 'CFDI', ?, ?, ?, 3, ?, 3, 'Descargada', 'portal')",
+                )
+                .bind(contribuyente_id)
+                .bind(&id)
+                .bind(format!("PORTAL-XML-{id}"))
+                .bind(format!("PORTAL-XML-{id}"))
+                .bind(tarea)
+                .bind(rfc)
+                .bind(desde)
+                .bind(hasta)
+                .bind(format!("Portal {} XML", nombre(t)))
+                .execute(p)
+                .await?
+        .id_insertado()
+        });
+        let rep = crate::import::importar_zip(db, &zip_path, Some(contribuyente_id), rfc).await?;
         tracing::info!(
             "portal: importados {} CFDI de {} XML ({})",
             rep.importados,
@@ -678,7 +689,8 @@ pub async fn importar_xml(
         for (archivo, m) in rep.errores.iter().take(50) {
             tracing::warn!("portal: no se pudo importar {archivo}: {m}");
         }
-        sqlx::query(
+        en_db!(db, |p| {
+            sqlx::query(
             "INSERT INTO paquetes (solicitud_id, s_paquete, i_estatus_descarga, i_num_registros, b_importado, s_ruta_descarga, b_descarga) \
              VALUES (?, ?, 3, ?, 1, ?, 1)",
         )
@@ -686,13 +698,16 @@ pub async fn importar_xml(
         .bind(format!("PORTAL-XML-{id}"))
         .bind(rep.importados as i32)
         .bind(zip_path.to_string_lossy().as_ref())
-        .execute(pool)
+        .execute(p)
         .await?;
-        sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?")
-            .bind(rep.importados as i32)
-            .bind(sid)
-            .execute(pool)
-            .await?;
+        });
+        en_db!(db, |p| {
+            sqlx::query("UPDATE solicitudes SET numero_cfdis = ? WHERE id = ?")
+                .bind(rep.importados as i32)
+                .bind(sid)
+                .execute(p)
+                .await?;
+        });
         total += rep.importados;
     }
     Ok(total)

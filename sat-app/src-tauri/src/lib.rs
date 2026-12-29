@@ -24,7 +24,10 @@ pub fn run() {
         let dsn = shared
             .inner
             .try_lock()
-            .map(|g| g.cfg.mysql_dsn.clone())
+            .map(|g| match g.cfg.db_tipo {
+                Some(_) => g.cfg.dsn(&shared.dirs),
+                None => "sin elegir".into(),
+            })
             .unwrap_or_default();
         // Sin credenciales: solo host y base.
         let seguro = dsn
@@ -32,7 +35,7 @@ pub fn run() {
             .map(|(_, r)| r.to_string())
             .unwrap_or(dsn);
         tracing::info!(
-            "app iniciada: v{} {} {} · MySQL {seguro} · logs {}",
+            "app iniciada: v{} {} {} · base {seguro} · logs {}",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
             std::env::consts::ARCH,
@@ -58,6 +61,7 @@ pub fn run() {
             commands::reporte_exportar,
             commands::config_get,
             commands::config_set,
+            commands::db_ruta_local,
             commands::db_probar,
             commands::listas_actualizar,
             commands::listas_estado,

@@ -40,7 +40,7 @@
     ],
     "category": "Business",
     "shortDescription": "Descarga masiva de CFDI del SAT",
-    "longDescription": "Descarga, verifica e importa CFDI y retenciones del SAT (Descarga Masiva) y metadatos por portal; almacena en MySQL.",
+    "longDescription": "Descarga, verifica e importa CFDI y retenciones del SAT (Descarga Masiva) y metadatos por portal; almacena en SQLite o MySQL.",
     "publisher": "Descarga SAT",
     "macOS": {
       "minimumSystemVersion": "12.0"

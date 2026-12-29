@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use chrono::NaiveDateTime;
 use clap::{Parser, Subcommand};
 use sat_core::config::{AppDirs, Config};
+use sat_core::db::Db;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -134,9 +135,15 @@ impl sat_core::portal::CaptchaResolver for CaptchaCli {
     }
 }
 
-async fn pool(dirs: &AppDirs) -> Result<sqlx::MySqlPool> {
+async fn pool(dirs: &AppDirs) -> Result<Db> {
     let cfg = Config::load(&dirs.config_file())?;
-    Ok(sat_core::db::connect(&cfg.mysql_dsn, 5).await?)
+    let dsn = cfg.dsn(dirs);
+    // Un SQLite recién creado no tiene esquema; MySQL se migra con `db-migrate`.
+    Ok(if dsn.starts_with("sqlite:") {
+        sat_core::db::cambiar_dsn(&dsn, 5).await?
+    } else {
+        sat_core::db::connect(&dsn, 5).await?
+    })
 }
 
 fn listas_len(l: &str) -> usize {
@@ -169,7 +176,7 @@ async fn main() -> Result<()> {
     match cli.cmd {
         Cmd::DbMigrate => {
             let cfg = Config::load(&dirs.config_file())?;
-            let pool = sat_core::db::connect(&cfg.mysql_dsn, 2).await?;
+            let pool = sat_core::db::connect(&cfg.dsn(&dirs), 2).await?;
             sat_core::db::migrate(&pool).await?;
             println!("migraciones aplicadas");
         }

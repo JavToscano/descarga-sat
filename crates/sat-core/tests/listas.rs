@@ -1,6 +1,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Listados del SAT: descarga (simulada, Latin-1), importación idempotente y cruce por RFC emisor.
-use sat_core::listas::{descargar_y_actualizar, emisores_en_listas, Lista};
+mod common;
+
+use sat_core::db::Db;
+use sat_core::en_db;
+use sat_core::listas::{descargar_y_actualizar, emisores_en_listas, estado, Lista};
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -19,42 +23,33 @@ const V2: &str = "Información actualizada al 31 de diciembre de 2026,,,,,,\nLis
 No,RFC,Nombre del Contribuyente,Situación del contribuyente,Publicación página SAT presuntos,Publicación página SAT definitivos,Publicación página SAT desvirtuados\n\
 1,ZZT160801AR0,ZIG ZAG TRANSPORTES ÑANDÚ,Definitivo,14/07/2025,19/03/2026,\n";
 
-async fn pool() -> Option<(sqlx::MySqlPool, sqlx::MySqlPool, String)> {
-    let dsn = std::env::var("DATABASE_URL").ok()?;
-    let admin = sat_core::db::connect(&dsn, 2).await.expect("admin");
-    let db = format!("t_{:x}", rand::random::<u64>());
-    sqlx::query(&format!("CREATE DATABASE {db}"))
-        .execute(&admin)
+async fn cfdi(db: &Db, cid: i64, uuid: &str, emisor: &str, fecha: &str) {
+    let fecha = chrono::NaiveDateTime::parse_from_str(fecha, "%Y-%m-%d %H:%M:%S").expect("fecha");
+    en_db!(db, |p| {
+        sqlx::query(
+            "INSERT INTO cfdi (uuid, s_rfc_emisor, s_nombre_emisor, s_rfc_receptor, d_fecha_emision, d_total, i_estado_comprobante, b_descargado, contribuyente_id) \
+             VALUES (?, ?, 'Emisor', 'AAA010101AAA', ?, 100.00, 1, 0, ?)",
+        )
+        .bind(uuid)
+        .bind(emisor)
+        .bind(fecha)
+        .bind(cid)
+        .execute(p)
         .await
-        .expect("create");
-    let pool = sat_core::db::connect(&format!("{}/{db}", dsn.rsplit_once('/').expect("dsn").0), 4)
-        .await
-        .expect("pool");
-    sat_core::db::migrate(&pool).await.expect("migrate");
-    Some((pool, admin, db))
-}
-
-async fn cfdi(pool: &sqlx::MySqlPool, cid: i64, uuid: &str, emisor: &str, fecha: &str) {
-    sqlx::query(
-        "INSERT INTO cfdi (uuid, s_rfc_emisor, s_nombre_emisor, s_rfc_receptor, d_fecha_emision, d_total, i_estado_comprobante, b_descargado, contribuyente_id) \
-         VALUES (?, ?, 'Emisor', 'AAA010101AAA', ?, 100.00, 1, 0, ?)",
-    )
-    .bind(uuid)
-    .bind(emisor)
-    .bind(fecha)
-    .bind(cid)
-    .execute(pool)
-    .await
-    .expect("cfdi");
+        .expect("cfdi");
+    });
 }
 
 #[tokio::test]
 async fn descarga_importa_cruza_y_reemplaza() {
-    let Some((pool, admin, db)) = pool().await else {
-        eprintln!("DATABASE_URL no definido: prueba omitida");
-        return;
-    };
-    let cid = sat_core::repo::contribuyente_create(&pool, "AAA010101AAA", "Prueba")
+    for base in common::bases().await {
+        cruce(&base.db).await;
+        base.cerrar().await;
+    }
+}
+
+async fn cruce(db: &Db) {
+    let cid = sat_core::repo::contribuyente_create(db, "AAA010101AAA", "Prueba")
         .await
         .expect("c");
     let srv = MockServer::start().await;
@@ -65,7 +60,7 @@ async fn descarga_importa_cruza_y_reemplaza() {
         .await;
     let url = format!("{}/69b.csv", srv.uri());
 
-    let r = descargar_y_actualizar(&pool, Lista::Art69B, Some(&url))
+    let r = descargar_y_actualizar(db, Lista::Art69B, Some(&url))
         .await
         .expect("1ª");
     assert_eq!((r.registros, r.cambiado), (4, true));
@@ -73,25 +68,29 @@ async fn descarga_importa_cruza_y_reemplaza() {
         r.fecha_corte.as_deref(),
         Some("Información actualizada al 30 de noviembre de 2026")
     );
-    let nombre: String =
+    let nombre: String = en_db!(db, |p| {
         sqlx::query_scalar("SELECT nombre FROM listas_negras WHERE rfc='ZZT160801AR0'")
-            .fetch_one(&pool)
+            .fetch_one(p)
             .await
-            .expect("n");
+            .expect("n")
+    });
     assert_eq!(
         nombre, "ZIG ZAG TRANSPORTES ÑANDÚ",
         "Latin-1 bien decodificado"
     );
 
+    let e = estado(db).await.expect("estado");
+    assert_eq!(e.rows[0][3].len(), "2026-12-18 16:30".len(), "{e:?}");
+
     // Mismo archivo: no cambia nada.
-    let r = descargar_y_actualizar(&pool, Lista::Art69B, Some(&url))
+    let r = descargar_y_actualizar(db, Lista::Art69B, Some(&url))
         .await
         .expect("2ª");
     assert!(!r.cambiado);
 
     // Cruce: emitido antes y después de la publicación del presunto; uno desvirtuado; uno limpio.
     cfdi(
-        &pool,
+        db,
         cid,
         "00000000-0000-0000-0000-000000000001",
         "ZZT160801AR0",
@@ -99,7 +98,7 @@ async fn descarga_importa_cruza_y_reemplaza() {
     )
     .await;
     cfdi(
-        &pool,
+        db,
         cid,
         "00000000-0000-0000-0000-000000000002",
         "ZZT160801AR0",
@@ -107,7 +106,7 @@ async fn descarga_importa_cruza_y_reemplaza() {
     )
     .await;
     cfdi(
-        &pool,
+        db,
         cid,
         "00000000-0000-0000-0000-000000000003",
         "AAA091014835",
@@ -115,7 +114,7 @@ async fn descarga_importa_cruza_y_reemplaza() {
     )
     .await;
     cfdi(
-        &pool,
+        db,
         cid,
         "00000000-0000-0000-0000-000000000004",
         "LIM010101LIM",
@@ -123,14 +122,14 @@ async fn descarga_importa_cruza_y_reemplaza() {
     )
     .await;
     cfdi(
-        &pool,
+        db,
         cid,
         "00000000-0000-0000-0000-000000000005",
         "EPI100101EP1",
         "2026-11-01 10:00:00",
     )
     .await;
-    let t = emisores_en_listas(&pool, Some(cid)).await.expect("cruce");
+    let t = emisores_en_listas(db, Some(cid)).await.expect("cruce");
     assert_eq!(
         t.rows.len(),
         4,
@@ -163,7 +162,7 @@ async fn descarga_importa_cruza_y_reemplaza() {
         "cuenta el episodio vigente (definitivo 2026), no la sentencia de 2018"
     );
     assert!(
-        emisores_en_listas(&pool, Some(cid + 99))
+        emisores_en_listas(db, Some(cid + 99))
             .await
             .expect("otro")
             .rows
@@ -177,12 +176,12 @@ async fn descarga_importa_cruza_y_reemplaza() {
         .respond_with(ResponseTemplate::new(200).set_body_bytes(latin1(V2)))
         .mount(&srv)
         .await;
-    let r = descargar_y_actualizar(&pool, Lista::Art69B, Some(&url))
+    let r = descargar_y_actualizar(db, Lista::Art69B, Some(&url))
         .await
         .expect("3ª");
     assert_eq!((r.registros, r.cambiado), (1, true));
     assert_eq!(
-        emisores_en_listas(&pool, Some(cid))
+        emisores_en_listas(db, Some(cid))
             .await
             .expect("cruce2")
             .rows
@@ -197,11 +196,11 @@ async fn descarga_importa_cruza_y_reemplaza() {
         .respond_with(ResponseTemplate::new(200).set_body_string("a,b\n1,2\n"))
         .mount(&srv)
         .await;
-    assert!(descargar_y_actualizar(&pool, Lista::Art69B, Some(&url))
+    assert!(descargar_y_actualizar(db, Lista::Art69B, Some(&url))
         .await
         .is_err());
     assert_eq!(
-        emisores_en_listas(&pool, Some(cid))
+        emisores_en_listas(db, Some(cid))
             .await
             .expect("cruce3")
             .rows
@@ -209,10 +208,4 @@ async fn descarga_importa_cruza_y_reemplaza() {
         2,
         "se conserva la lista anterior"
     );
-
-    pool.close().await;
-    sqlx::query(&format!("DROP DATABASE {db}"))
-        .execute(&admin)
-        .await
-        .expect("drop");
 }

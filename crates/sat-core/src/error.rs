@@ -43,6 +43,24 @@ pub enum EngineError {
     Invalid(String),
 }
 
+impl EngineError {
+    fn db_error(&self) -> Option<&dyn sqlx::error::DatabaseError> {
+        match self {
+            EngineError::Db(DbError::Sqlx(e)) => e.as_database_error(),
+            _ => None,
+        }
+    }
+    /// Se violó una llave única (registro duplicado), en cualquiera de los motores.
+    pub fn es_duplicado(&self) -> bool {
+        self.db_error().is_some_and(|e| e.is_unique_violation())
+    }
+    /// Se violó una llave foránea (hay registros que dependen de este).
+    pub fn es_referencia(&self) -> bool {
+        self.db_error()
+            .is_some_and(|e| e.is_foreign_key_violation())
+    }
+}
+
 impl From<sqlx::Error> for EngineError {
     fn from(e: sqlx::Error) -> Self {
         EngineError::Db(e.into())

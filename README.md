@@ -1,8 +1,22 @@
 # Descarga SAT
 
-Cliente de escritorio para la **descarga masiva de CFDI** del SAT desde el portal, con **RFC + CIEC**: XML, PDF y metadatos (vigente o cancelado), de comprobantes emitidos y recibidos. Los datos se importan a MySQL para consultarlos y sacar reportes.
+Cliente de escritorio para la **descarga masiva de CFDI** del SAT desde el portal, con **RFC + CIEC**: XML, PDF y metadatos (vigente o cancelado), de comprobantes emitidos y recibidos. Los datos se importan a una base de datos (SQLite o MySQL) para consultarlos y sacar reportes.
 
 No usa e.firma ni el servicio SOAP de descarga masiva: entra al portal como lo haría una persona. El captcha lo resuelves tú.
+
+## Capturas
+
+Con datos de ejemplo.
+
+| Primer arranque: elegir la base de datos | Descarga por el portal |
+| --- | --- |
+| ![Pantalla para elegir SQLite o MySQL](capturas/primer-arranque.png) | ![Formulario de descarga con resumen y avance](capturas/portal.png) |
+
+| Historial | Reportes |
+| --- | --- |
+| ![Historial de descargas](capturas/historial.png) | ![Resumen por contribuyente](capturas/reportes.png) |
+
+![Configuración: base de datos, carpeta de descargas y registros](capturas/configuracion.png)
 
 ## Instalación
 
@@ -13,13 +27,12 @@ Descarga el instalador de tu sistema en la página de [Releases](https://github.
 
 Los instaladores no están firmados. En macOS abre la app la primera vez con clic derecho → Abrir; en Windows, SmartScreen pedirá «Más información» → «Ejecutar de todas formas».
 
-Necesitas un **MySQL 8** al que la app pueda conectarse. Si no tienes uno, el repositorio trae un `docker-compose.yml`:
+La primera vez que la abres eliges dónde guardar los datos:
 
-```bash
-docker compose up -d
-```
+- **SQLite (portátil):** un solo archivo, sin instalar nada. Por omisión es `descarga-sat.db` en los datos de la app; puedes indicar otra ruta.
+- **MySQL:** un **MySQL 8** al que la app pueda conectarse. Si no tienes uno, `docker compose up -d` levanta uno en el puerto 3410 (`mysql://root:dev@127.0.0.1:3410/descarga_sat`).
 
-Levanta MySQL en el puerto 3410. La dirección de conexión se configura en **Configuración** de la app (por defecto `mysql://root:dev@127.0.0.1:3410/descarga_sat`).
+La elección se puede cambiar en **Configuración**, pero los datos no se copian de una base a otra. Las instalaciones que ya usaban MySQL y habían guardado su configuración siguen igual, sin preguntar.
 
 ## Uso
 
@@ -42,7 +55,7 @@ Otras vistas:
 - La **CIEC nunca se guarda**: vive en memoria durante la sesión y no aparece en los registros.
 - El **captcha** lo resuelve la persona; no se automatiza.
 - La app abre **una sola sesión** con el SAT a la vez.
-- Todo se queda en tu equipo y en tu base de datos MySQL; no se envía nada a terceros.
+- Todo se queda en tu equipo y en tu base de datos; no se envía nada a terceros.
 
 ## Registros y diagnóstico
 
@@ -54,7 +67,7 @@ El portal limita las descargas de comprobantes. Si lo alcanzas, la app se detien
 
 ## Desarrollo
 
-Requisitos: Rust estable, Node 22 con `pnpm`, Docker (para MySQL) y las [dependencias de Tauri 2](https://tauri.app/start/prerequisites/).
+Requisitos: Rust estable, Node 22 con `pnpm`, Docker (para probar con MySQL) y las [dependencias de Tauri 2](https://tauri.app/start/prerequisites/).
 
 ```bash
 docker compose up -d
@@ -72,7 +85,7 @@ pnpm tauri build --bundles app    # .app de macOS
 
 Estructura:
 
-- `crates/sat-core`: librería y CLI `satctl` (canal portal, importación a MySQL, reportes, listas del SAT).
+- `crates/sat-core`: librería y CLI `satctl` (canal portal, importación a la base, reportes, listas del SAT).
 - `crates/sat-mock`: simulador del portal para pruebas sin red.
 - `sat-app/`: app Tauri 2 con interfaz Svelte 5 + TypeScript + Tailwind.
 

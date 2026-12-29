@@ -25,9 +25,12 @@ pub async fn contribuyente_save(st: State<'_, Shared>, rfc: String, nombre: Stri
     let pool = st.pool().await?;
     repo::contribuyente_create(&pool, &rfc, &nombre)
         .await
-        .map_err(|e| match e.to_string() {
-            m if m.contains("Duplicate") => format!("El RFC {rfc} ya está registrado"),
-            m => m,
+        .map_err(|e| {
+            if e.es_duplicado() {
+                format!("El RFC {rfc} ya está registrado")
+            } else {
+                e.to_string()
+            }
         })
 }
 
@@ -38,11 +41,10 @@ pub async fn contribuyente_delete(st: State<'_, Shared>, id: i64) -> R<()> {
         .await
         .map(|_| ())
         .map_err(|e| {
-            let m = e.to_string();
-            if m.contains("foreign key") {
+            if e.es_referencia() {
                 "Tiene solicitudes registradas; no se puede eliminar.".into()
             } else {
-                m
+                e.to_string()
             }
         })
 }
@@ -103,12 +105,27 @@ pub async fn config_get(st: State<'_, Shared>) -> R<Config> {
     Ok(st.inner.lock().await.cfg.clone())
 }
 
-/// Guarda config.toml, reconecta (y migra) al DSN nuevo sin reiniciar la app.
+/// Ruta del archivo SQLite cuando no se indica otra.
 #[tauri::command]
-pub async fn config_set(st: State<'_, Shared>, cfg: Config) -> R<()> {
-    let pool = sat_core::db::cambiar_dsn(&cfg.mysql_dsn, 8)
+pub fn db_ruta_local(st: State<'_, Shared>) -> String {
+    Config::default()
+        .sqlite_file(&st.dirs)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Guarda config.toml, reconecta (y migra) a la base elegida sin reiniciar la app.
+#[tauri::command]
+pub async fn config_set(st: State<'_, Shared>, mut cfg: Config) -> R<()> {
+    // Un campo vaciado en la interfaz llega como "": equivale a no indicarlo.
+    cfg.sqlite_path = cfg.sqlite_path.filter(|p| !p.as_os_str().is_empty());
+    cfg.descargas_dir = cfg.descargas_dir.filter(|p| !p.as_os_str().is_empty());
+    if cfg.db_tipo.is_none() {
+        return Err("Elige la base de datos.".into());
+    }
+    let pool = sat_core::db::cambiar_dsn(&cfg.dsn(&st.dirs), 8)
         .await
-        .map_err(|e| format!("No se pudo conectar a MySQL: {e}"))?;
+        .map_err(|e| format!("No se pudo abrir la base de datos: {e}"))?;
     cfg.save(&st.dirs.config_file()).map_err(s)?;
     let mut g = st.inner.lock().await;
     g.cfg = cfg;

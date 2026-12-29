@@ -6,6 +6,8 @@ import { listen } from '@tauri-apps/api/event'
 export type Contribuyente = { id: number; rfc: string; nombre: string; activo: boolean }
 export type Tabla = { headers: string[]; rows: string[][] }
 export type AppConfig = {
+  db_tipo: 'mysql' | 'sqlite' | null
+  sqlite_path: string | null
   mysql_dsn: string
   descargas_dir: string | null
 }
@@ -19,7 +21,10 @@ export type PortalEvento =
 
 export const enTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
-const mockCfg: AppConfig = {
+// En el navegador, `?primera` muestra la pantalla del primer arranque.
+let mockCfg: AppConfig = {
+  db_tipo: typeof location !== 'undefined' && location.search.includes('primera') ? null : 'sqlite',
+  sqlite_path: null,
   mysql_dsn: 'mysql://root@127.0.0.1:3306/descarga_sat',
   descargas_dir: null,
 }
@@ -43,7 +48,7 @@ const CAPTCHA_SVG = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="h
 function simularPortal() { setTimeout(() => emitir({ tipo: 'progreso', texto: 'Iniciando sesión en el portal del SAT…' }), 100); setTimeout(() => emitir({ tipo: 'captcha', imagen: CAPTCHA_SVG, intento: 1 }), 400) }
 function simularCaptcha(t: string | null) {
   if (!t) return emitir({ tipo: 'fin', ok: false, mensaje: 'el usuario canceló el captcha' })
-  const pasos = ['Sesión iniciada. Consultando…', 'Emitidos 2025-01-01 → 2025-01-31 (2678399 s)', 'descargado portal_Emitidos_G-0001.zip']
+  const pasos = ['Sesión iniciada. Consultando…', 'Emitidos 2025-01-01 → 2025-01-31: 118 con XML', 'Recibidos 2025-01-01 → 2025-01-31: 112 con XML']
   pasos.forEach((texto, i) => setTimeout(() => emitir({ tipo: 'progreso', texto }), 300 * (i + 1)))
   setTimeout(() => emitir({ tipo: 'fin', ok: true, mensaje: '230 comprobantes importados · 4 consultas, 2 particiones, 0 sin datos' }), 1300)
 }
@@ -57,9 +62,11 @@ function mock(cmd: string, args: Record<string, unknown>): unknown {
       return { headers: ['paquete_id', 'paquete', 'estado', 'registros', 'importado', 'mensaje'], rows: [['5', 'PKG-1', 'Descargado', '120', 'Sí', ''], ['6', 'PKG-2', 'Descargado', '80', 'No', ''], ['7', 'PKG-3', 'Pendiente', '', 'No', '']] }
     case 'reporte':
       if (args.tipo === 'listas') return { headers: ['uuid', 'fecha_emision', 'rfc_emisor', 'emisor', 'lista', 'situacion', 'alerta', 'publicado', 'definitivo', 'emitido_desde_publicacion', 'total', 'episodios'], rows: [['00000000-0000-0000-0000-000000000001', '2026-03-01', 'ZZT160801AR0', 'ZIG ZAG TRANS', '69B', 'Definitivo', 'Alta', '2025-07-14', '2026-03-19', 'Sí', '1160.00', '1']] }
-      return mockSolicitudes
+      return { headers: ['rfc', 'nombre', 'solicitudes', 'paquetes', 'cfdi', 'cancelados', 'sin_xml', 'total'], rows: [['AAA010101AAA', 'Abarrotes del Norte SA de CV', '3', '4', '642', '7', '0', '1284350.40'], ['XAXX010101000', 'Público en general', '1', '1', '58', '1', '0', '48210.00']] }
     case 'config_get': return mockCfg
-    case 'config_set': case 'contribuyente_delete': return null
+    case 'config_set': mockCfg = args.cfg as AppConfig; return null
+    case 'db_ruta_local': return '~/Library/Application Support/descarga-sat/descarga-sat.db'
+    case 'contribuyente_delete': return null
     case 'db_probar': return null
     case 'listas_actualizar': return ['69B: 15400 registros', '69B_BIS: 3 registros', 'NO_LOCALIZADOS: 53344 registros']
     case 'listas_estado':
@@ -95,6 +102,7 @@ export const api = {
   exportarReporte: (tipo: ReporteTipo, path: string) => call<number>('reporte_exportar', { tipo, path }),
   config: () => call<AppConfig>('config_get'),
   guardarConfig: (cfg: AppConfig) => call<void>('config_set', { cfg }),
+  rutaLocal: () => call<string>('db_ruta_local'),
   portalIniciar: (p: PortalParams) => call<void>('portal_iniciar', { p }),
   portalCaptcha: (texto: string | null) => call<void>('portal_captcha', { texto }),
   portalCancelar: () => call<void>('portal_cancelar'),

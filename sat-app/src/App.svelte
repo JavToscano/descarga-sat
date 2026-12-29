@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { enTauri } from '$lib/api'
-  import { avisos } from '$lib/notify.svelte'
+  import { api, enTauri, type AppConfig } from '$lib/api'
+  import { avisos, fallo } from '$lib/notify.svelte'
+  import ElegirBase from './views/ElegirBase.svelte'
   import Contribuyentes from './views/Contribuyentes.svelte'
   import Bandeja from './views/Bandeja.svelte'
   import Reportes from './views/Reportes.svelte'
@@ -21,11 +22,20 @@
 
   let vista = $state<(typeof VISTAS)[number]['id']>('portal')
 
-  onMount(() => { iniciarStorePortal() })
+  // Hasta elegir la base de datos no se muestra ninguna vista (todas la usan).
+  let cfg = $state<AppConfig | null>(null)
+
+  onMount(() => {
+    iniciarStorePortal()
+    api.config().then((c) => (cfg = c)).catch(fallo)
+  })
 
   const actual = $derived(VISTAS.find((v) => v.id === vista)!)
 </script>
 
+{#if cfg && !cfg.db_tipo}
+<ElegirBase {cfg} listo={() => api.config().then((c) => (cfg = c)).catch(fallo)} />
+{:else if cfg}
 <div class="flex h-screen">
   <nav class="bg-card flex w-14 shrink-0 flex-col border-r p-2 md:w-56 md:p-3" aria-label="Principal">
     <div class="hidden px-3 pb-4 pt-2 text-sm font-semibold md:block">Descarga SAT</div><div class="h-4 md:hidden"></div>
@@ -56,6 +66,7 @@
     </div>
   </main>
 </div>
+{/if}
 
 <div class="pointer-events-none fixed bottom-4 right-4 z-50 flex w-80 flex-col gap-2" aria-live="polite">
   {#each avisos.lista as a (a.id)}

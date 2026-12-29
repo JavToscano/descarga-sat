@@ -18,7 +18,7 @@ async-trait = "0.1"
 csv = "1"
 sha2 = "0.10"
 quick-xml = "0.37"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql", "migrate", "macros", "chrono"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql", "sqlite", "migrate", "macros", "chrono"] }
 base64 = "0.22"
 urlencoding = "2"
 hex = "0.4"
