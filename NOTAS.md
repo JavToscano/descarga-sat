@@ -1,6 +1,11 @@
-# Descarga SAT 0.1.0
+# Descarga SAT 0.2.0
 
-Primera versión: cliente de escritorio para descargar CFDI del SAT desde el portal con RFC + CIEC.
+Cliente de escritorio para descargar CFDI del SAT desde el portal con RFC + CIEC.
+
+## Nuevo en 0.2.0
+- **Base de datos a elegir:** SQLite (portátil, sin instalar nada) o MySQL. Se pregunta al abrir por primera vez y se puede cambiar en Configuración; los datos no se copian de una base a otra.
+- Si ya usabas la 0.1.0 con la configuración guardada, sigues en MySQL sin cambios. Si nunca la guardaste, elige MySQL en la pantalla inicial para ver tus datos.
+- Corregido: dejar vacía la carpeta de descargas ya no se guarda como una ruta vacía.
 
 ## Qué hace
 - Descarga masiva de comprobantes **Emitidos y Recibidos**: XML, PDF y metadatos (estado vigente/cancelado).

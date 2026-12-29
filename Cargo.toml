@@ -4,7 +4,7 @@ members = ["crates/sat-core", "crates/sat-mock", "sat-app/src-tauri"]
 
 [workspace.package]
 edition = "2021"
-version = "0.1.0"
+version = "0.2.0"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
